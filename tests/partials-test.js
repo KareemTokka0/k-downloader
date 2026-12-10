@@ -191,7 +191,7 @@ const tree = (d) => { const out = []; const walk = (p) => { for (const n of fs.r
       const appLoop = setInterval(async () => {
         const c = (await req('GET', '/app/commands', null, auth).catch(() => ({ data: {} }))).data;
         for (const cmd of (c && c.commands) || []) {
-          await req('POST', `/app/commands/${cmd.id}/result`, { result: cmd.type === 'ask.save' ? { dir: OTHER, name: 'later.bin', later: true } : true }, auth);
+          await req('POST', `/app/commands/${cmd.id}/result`, { result: cmd.type === 'ask.save' ? { dir: OTHER, name: 'later.bin', later: true, newQueue: 'Night' } : true }, auth);
         }
       }, 200);
       await sleep(800);
@@ -201,10 +201,12 @@ const tree = (d) => { const out = []; const walk = (p) => { for (const n of fs.r
       await sleep(1500);
       j = (await req('GET', `/jobs/${r.data.id}`, null, auth)).data;
       assert(j.later && j.status === 'queued', 'should wait in the queue: ' + j.status);
+      const night = (await req('GET', '/queue', null, auth)).data.queues.find((q) => q.name === 'Night');
+      assert(night && j.queue === night.id, 'J1: the new queue was not made or the download is not in it: ' + j.queue);
       const again = await req('POST', '/download', body, auth);
       assert(again.data.id === r.data.id, 'a second job was made for the same link');
       clearInterval(appLoop);
-      await req('POST', '/queue/start', {}, auth);
+      await req('POST', '/queue/start', { queue: night.id }, auth);
       j = await waitJob(r.data.id);
       assert(j.status === 'done' && fs.existsSync(path.join(OTHER, 'later.bin')), `${j.status} ${j.error}`);
     });

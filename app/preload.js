@@ -27,4 +27,5 @@ contextBridge.exposeInMainWorld('kd', {
   update: (action, value) => ipcRenderer.invoke('kd:update', action, value),
   downloadWindow: (id) => ipcRenderer.invoke('kd:downloadWindow', id),
   onUpdate: (fn) => ipcRenderer.on('kd:update', (e, s) => fn(s)),
+  onLookup: (fn) => ipcRenderer.on('kd:lookup', (e, url) => fn(url)),
 });

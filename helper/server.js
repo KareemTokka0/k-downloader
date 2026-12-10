@@ -1851,7 +1851,8 @@ async function route(req, res) {
     const existing = extra.force ? null : findDownloaded(String(extra.videoId || ''), String(extra.key || ''));
     if (existing) return send(res, 409, { error: 'already downloaded', duplicate: { id: existing.id, title: existing.title, label: existing.label } });
     // Started by the user in the browser (not Claude, not a playlist): ask where to save it, if that is switched on.
-    const ask = ASK_WHERE && body.ask === true && appOnline() && !currentProject();
+    // ask 'always': a link the user chose from the clipboard popup opens the download window in any case.
+    const ask = appOnline() && (body.ask === 'always' || (ASK_WHERE && body.ask === true && !currentProject()));
     const job = createJob(url, body.title, option, { ...extra, hold: ask });
     if (ask) askWhere(job);
     return send(res, 200, publicJob(job, wantsPaths(req)));

@@ -32,6 +32,8 @@
       "differential.js",
       "dlwindow.js",
       "dl-preload.js",
+      "clipwatch.js",
+      "clip-preload.js",
       "own-processes.js",
       "preload.js",
       "ui/**",

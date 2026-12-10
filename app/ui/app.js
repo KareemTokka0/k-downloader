@@ -103,6 +103,8 @@ function go(page) {
 }
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.page)));
 kd.onNavigate(go);
+// A video link chosen from the clipboard popup: open it here to pick a quality.
+kd.onLookup((url) => { go('download'); lookup(url); });
 
 /* ---------- download page ---------- */
 
@@ -586,6 +588,7 @@ async function renderSettings() {
   $('data').textContent = s.data;
   $('cache').textContent = s.cacheDir;
   $('ask-where').checked = s.askWhere !== false;
+  $('clip-watch').checked = s.clipWatch !== false;
   $('partials').value = s.partials === 'cache' ? 'cache' : 'beside';
   $('keep-days').value = String(s.keepDays == null ? 3 : s.keepDays);
   renderDisk();
@@ -634,6 +637,7 @@ $('open-out').addEventListener('click', () => kd.openPath());
 $('change-out').addEventListener('click', async () => { $('out').textContent = await kd.chooseFolder('out'); });
 $('change-cache').addEventListener('click', async () => { await kd.chooseFolder('cache'); renderSettings(); });
 $('ask-where').addEventListener('change', async (e) => { await kd.setOption('askWhere', e.target.checked); renderSettings(); });
+$('clip-watch').addEventListener('change', async (e) => { await kd.setOption('clipWatch', e.target.checked); renderSettings(); });
 $('partials').addEventListener('change', async (e) => { await kd.setOption('partials', e.target.value); renderSettings(); });
 $('keep-days').addEventListener('change', async (e) => { await kd.setOption('keepDays', Number(e.target.value)); renderSettings(); });
 

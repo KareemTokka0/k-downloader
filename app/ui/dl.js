@@ -8,9 +8,10 @@ const T = {
     start: 'Start download', later: 'Download later', cancel: 'Cancel', pause: 'Pause', resume: 'Resume', retry: 'Try again',
     open: 'Open file', openFolder: 'Open folder', close: 'Close', hide: 'Hide',
     size: (s) => `Size: ${s}`, sizeUnknown: 'Size not known yet (checked again before writing)', free: (s) => `${s} free`,
-    fits: (d, f) => `Fits on ${d}: ${f} free after this download.`,
-    noRoom: (need, d, free) => `Not enough space on ${d}: this file needs ${need} and ${free} is free. Pick a drive with room:`,
+    fits: (d, f) => `Fits: ${f} stays free on ${d} after this download.`,
+    noRoom: (need, d, free) => `Not enough space on ${d}. This file needs ${need} and ${free} is free. Pick a drive with room:`,
     noDriveFits: (need) => `No drive has ${need} free. Free some space first.`,
+    spaceErr: (need, d, free) => `Not enough space on ${d}: this download needs ${need} and only ${free} is free. Free some space, or save it on another drive.`,
     pickFolder: 'Choose a folder to save in.',
     starting: 'Starting...', asking: 'Waiting for your answer', queued: 'In the queue', running: 'Downloading', paused: 'Paused',
     done: 'Done', cancelled: 'Cancelled', error: 'Stopped', gone: 'This download is no longer in the list.', offline: 'K Downloader\'s helper is not answering. It restarts by itself.',
@@ -23,9 +24,10 @@ const T = {
     start: 'ابدأ التحميل', later: 'حمّل بعدين', cancel: 'إلغاء', pause: 'إيقاف مؤقت', resume: 'كمّل', retry: 'جرّب تاني',
     open: 'افتح الملف', openFolder: 'افتح الفولدر', close: 'إغلاق', hide: 'إخفاء',
     size: (s) => `الحجم: ${s}`, sizeUnknown: 'الحجم لسه مش معروف (هيتشيك تاني قبل الكتابة)', free: (s) => `${s} فاضي`,
-    fits: (d, f) => `المساحة كفاية على ${d}: هيفضل ${f} بعد التحميل.`,
-    noRoom: (need, d, free) => `المساحة مش كفاية على ${d}: الملف محتاج ${need} والفاضي ${free}. اختار قرص فيه مساحة:`,
+    fits: (d, f) => `المساحة كفاية: هيفضل ${f} فاضي على ${d} بعد التحميل.`,
+    noRoom: (need, d, free) => `المساحة مش كفاية على ${d}، الملف محتاج ${need} والفاضي ${free}. اختار قرص فيه مساحة:`,
     noDriveFits: (need) => `مفيش قرص فيه ${need} فاضي. فضّي مساحة الأول.`,
+    spaceErr: (need, d, free) => `المساحة مش كفاية على ${d}: التحميل محتاج ${need} والفاضي ${free} بس. فضّي مساحة أو احفظه على قرص تاني.`,
     pickFolder: 'اختار فولدر تحفظ فيه.',
     starting: 'بيبدأ...', asking: 'مستني ردّك', queued: 'في الطابور', running: 'بيحمّل', paused: 'متوقف مؤقتًا',
     done: 'خلص', cancelled: 'اتلغى', error: 'وقف', gone: 'التحميل ده مش موجود في القايمة.', offline: 'مساعد K Downloader مش بيرد. هيشتغل تاني لوحده.',
@@ -163,7 +165,7 @@ function renderProgress() {
   err.hidden = j.status !== 'error';
   moves.hidden = true;
   if (j.status === 'error') {
-    err.textContent = j.error || t('error');
+    err.textContent = j.space ? t('spaceErr', bytes(j.space.need), j.space.drive, bytes(j.space.free)) : (j.error || t('error'));
     if (j.space && j.drives) {
       drives = j.drives;
       const req = j.space.need + MIN_FREE;

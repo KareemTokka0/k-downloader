@@ -5,6 +5,11 @@
   (can be changed), size, the folder (Browse, recent folders) and every drive with its free space, then Start,
   Later or Cancel. The same window then shows the progress: speed, time left, downloaded of total, Pause / Resume,
   and Open file / Open folder when done. Arabic or English (button at the top; follows Windows by default).
+- **Copied links offer themselves.** Copy a link to a file (.rar, .zip, .exe, .iso, .mp4…), a file-host page
+  (MediaFire, MEGA, Google Drive, Dropbox…) or a video page, and a small popup in the corner asks "Download this
+  link?". Download opens the download window (files) or the app on that video (to pick a quality); Ignore or 20
+  seconds closes it. It never takes the focus, ignores ordinary text and other links, and never asks twice about
+  the same link. Settings > "Offer copied download links" switches it off.
 - **Not enough space is no longer a dead end:** the window says how much the file needs and how much is free, picks
   a drive with room by itself, and a download that stopped for space offers "Save on D: (81 GB free)". The Downloads
   list shows the full sentence instead of "Not enough disk space."

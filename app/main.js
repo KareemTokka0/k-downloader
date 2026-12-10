@@ -2,7 +2,7 @@
 // K Downloader desktop app: a tray icon, a window, and the helper running as a child process.
 // The renderer never touches the network itself; every helper call goes through here with the pairing code.
 
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage, clipboard, Notification } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage, clipboard, Notification, screen } = require('electron');
 const { spawn, execFile } = require('child_process');
 const http = require('http');
 const fs = require('fs');
@@ -43,7 +43,8 @@ let updater = null;
 // askWhere: a Save-as window for every download started in the browser (like a download manager).
 // partials: where unfinished downloads are written ('beside' = next to the file, on the drive the user chose).
 // keepDays: unfinished downloads nobody resumed are deleted after this many days (0 = never).
-const defaults = () => ({ out: path.join(os.homedir(), 'Downloads', 'K Downloader'), startWithWindows: true, firstRunDone: false, updateSource: '', autoInstall: true, cache: '', projects: '', setupDone: false, askWhere: true, partials: 'beside', keepDays: 3 });
+// clipWatch: a copied download link (a file, a file-host page or a video page) offers to download it.
+const defaults = () => ({ out: path.join(os.homedir(), 'Downloads', 'K Downloader'), startWithWindows: true, firstRunDone: false, updateSource: '', autoInstall: true, cache: '', projects: '', setupDone: false, askWhere: true, partials: 'beside', keepDays: 3, clipWatch: true });
 function loadSettings() {
   try {
     return { ...defaults(), ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
@@ -348,6 +349,28 @@ let createTrayMenu = () => {};
 const downloadWindows = require('./dlwindow.js')({ api, getSettings: () => settings, saveSettings, icon: ICON });
 const askSave = (p) => downloadWindows.ask(p);
 
+// A copied download link offers itself in a small popup: app/clipwatch.js. A file opens the download window (name,
+// size, folder) even when "Ask where to save" is off; a video page opens the app on it to pick a quality.
+const uiLang = () => (settings.lang === 'ar' || settings.lang === 'en' ? settings.lang : /^ar\b/i.test(app.getLocale() || '') ? 'ar' : 'en');
+const clipWatch = require('./clipwatch.js').createClipWatch({
+  clipboard, BrowserWindow, screen, icon: ICON, log: logLine,
+  getSettings: () => settings, getLang: uiLang,
+  onDownload: async (item) => {
+    if (item.kind === 'video') {
+      showWindow('download');
+      if (win && !win.isDestroyed()) {
+        const send = () => win.webContents.send('kd:lookup', item.url);
+        if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send); else send();
+      }
+      return;
+    }
+    const r = await api('POST', '/download', { url: item.url, title: item.name || item.url, option: { kind: 'file', name: item.name }, ask: 'always' });
+    if (r.status !== 200) notify('K Downloader', (r.data && r.data.error) || `Could not start ${item.name || item.url}`);
+  },
+});
+ipcMain.handle('kdc:init', (e) => clipWatch.init(e.sender));
+ipcMain.handle('kdc:answer', (e, yes) => clipWatch.answer(e.sender, yes));
+
 /* ---------- ipc ---------- */
 
 ipcMain.handle('kd:api', (e, method, route, body) => api(method, route, body));
@@ -365,6 +388,7 @@ ipcMain.handle('kd:chooseFolder', async (e, which = 'out') => {
 });
 // Download options read by the helper at start: each change restarts it.
 ipcMain.handle('kd:setOption', async (e, key, value) => {
+  if (key === 'clipWatch') { saveSettings({ clipWatch: Boolean(value) }); return settings; }
   if (key === 'askWhere') saveSettings({ askWhere: Boolean(value) });
   else if (key === 'partials') saveSettings({ partials: value === 'cache' ? 'cache' : 'beside' });
   else if (key === 'keepDays' && [0, 1, 3, 7, 30].includes(Number(value))) saveSettings({ keepDays: Number(value) });
@@ -381,7 +405,7 @@ ipcMain.handle('kd:clearFolder', async (e, which) => {
 ipcMain.handle('kd:openPath', (e, p) => (p ? shell.openPath(p) : shell.openPath(settings.out)));
 ipcMain.handle('kd:showItem', (e, p) => { if (p && fs.existsSync(p)) shell.showItemInFolder(p); else shell.openPath(settings.out); });
 ipcMain.handle('kd:openExternal', (e, url) => { if (/^https?:/.test(url)) shell.openExternal(url); });
-ipcMain.handle('kd:copy', (e, text) => clipboard.writeText(String(text || '')));
+ipcMain.handle('kd:copy', (e, text) => { clipWatch.ignore(String(text || '')); clipboard.writeText(String(text || '')); });
 ipcMain.handle('kd:readClipboard', () => clipboard.readText());
 ipcMain.handle('kd:registerMcp', () => registerMcp());
 ipcMain.handle('kd:claudeStatus', () => ({ ...claudeStatus(), registered: registerMcp() }));
@@ -473,6 +497,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     createTray();
     createWindow();
+    clipWatch.start();
     // At sign-in the app is hidden, so an installer already checked and waiting can run before anyone notices.
     if (START_HIDDEN && settings.autoInstall) {
       await updater.check();

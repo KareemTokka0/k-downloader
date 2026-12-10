@@ -13,6 +13,7 @@ const T = {
     noDriveFits: (need, more, d) => `No drive has ${need} free. Free ${more} on ${d}, or pick another folder (Change folder).`,
     spaceErr: (need, d, free) => `Not enough space on ${d}: this download needs ${need} and only ${free} is free. Free some space, or save it on another drive.`,
     pickFolder: 'Choose a folder to save in.',
+    dupText: 'A file with this name is already in this folder.', dupRename: 'Rename the new one', dupOver: 'Overwrite it', dupOpen: 'Open the existing one', willOverwrite: 'The existing file will be replaced.',
     starting: 'Starting...', asking: 'Waiting for your answer', queued: 'In the queue', running: 'Downloading', paused: 'Paused',
     done: 'Done', cancelled: 'Cancelled', error: 'Stopped', gone: 'This download is no longer in the list.', offline: 'K Downloader\'s helper is not answering. It restarts by itself.',
     moveTo: (d, f) => `Save on ${d} (${f} free)`, of: (a, b) => `${a} of ${b}`,
@@ -29,6 +30,7 @@ const T = {
     noDriveFits: (need, more, d) => `مفيش قرص فيه ${need} فاضي. فضّي ${more} على ${d}، أو اختار فولدر تاني (غيّر الفولدر).`,
     spaceErr: (need, d, free) => `المساحة مش كفاية على ${d}: التحميل محتاج ${need} والفاضي ${free} بس. فضّي مساحة أو احفظه على قرص تاني.`,
     pickFolder: 'اختار فولدر تحفظ فيه.',
+    dupText: 'فيه ملف بنفس الاسم في الفولدر ده.', dupRename: 'سمّي الجديد اسم تاني', dupOver: 'استبدل القديم', dupOpen: 'افتح الموجود', willOverwrite: 'الملف القديم هيتبدّل.',
     starting: 'بيبدأ...', asking: 'مستني ردّك', queued: 'في الطابور', running: 'بيحمّل', paused: 'متوقف مؤقتًا',
     done: 'خلص', cancelled: 'اتلغى', error: 'وقف', gone: 'التحميل ده مش موجود في القايمة.', offline: 'مساعد K Downloader مش بيرد. هيشتغل تاني لوحده.',
     moveTo: (d, f) => `احفظ على ${d} (${f} فاضي)`, of: (a, b) => `${a} من ${b}`,
@@ -45,6 +47,8 @@ let drives = [];
 let job = null;
 let mode = 'ask';
 let timer = null;
+let overwrite = false; // the user chose to replace a file of the same name
+let dupFor = '';
 let target = ''; // the folder chosen in the progress window for Try again / Resume (empty = where it was)
 let diskAt = 0;
 const t = (k, ...a) => { const v = T[L][k]; return typeof v === 'function' ? v(...a) : v || k; };
@@ -128,7 +132,9 @@ function renderAsk() {
     note.textContent = shortText(req, drive, free);
   } else if (req && free !== null) { note.className = 'note ok'; note.textContent = t('fits', drive, bytes(free - (req - MIN_FREE))); }
   else { note.className = 'note'; note.textContent = ''; }
+  if (overwrite) note.textContent = `${note.textContent} ${t('willOverwrite')}`.trim();
   const file = p.kind === 'file';
+  checkDup();
   $('buttons').replaceChildren(...[
     button(t('cancel'), () => window.kdw.answer({ cancel: true })),
     file ? button(t('later'), () => answer(true), 'btn', !valid) : null,
@@ -140,10 +146,24 @@ async function answer(later) {
   const r = { dir: $('folder').value.trim() };
   if (ctx.params.kind === 'file') r.name = $('name').value.trim();
   if (later) r.later = true;
+  if (overwrite) r.overwrite = true;
   await window.kdw.answer(r);
   if (later) return;
   mode = 'progress';
   show();
+}
+
+// Same name in the chosen folder: rename (a free name), overwrite, or open the file that is there.
+async function checkDup() {
+  if (!ctx || ctx.params.kind !== 'file') { $('dup').hidden = true; return; }
+  const key = `${$('folder').value}|${$('name').value}`;
+  if (key === dupFor) return;
+  dupFor = key;
+  overwrite = false;
+  const exists = validDir($('folder').value) && $('name').value && await window.kdw.exists($('folder').value.trim(), $('name').value.trim());
+  if (key !== dupFor) return;
+  $('dup').hidden = !exists;
+  $('dup').querySelector('.note').textContent = t('dupText');
 }
 
 /* ---------- progress ---------- */
@@ -272,6 +292,9 @@ function show() {
   }
   applyLang();
   show();
+  $('dup-rename').addEventListener('click', async () => { $('name').value = await window.kdw.freeName($('folder').value.trim(), $('name').value.trim()); renderAsk(); });
+  $('dup-over').addEventListener('click', () => { overwrite = true; $('dup').hidden = true; const n = $('space'); n.className = 'note'; n.textContent = t('willOverwrite'); });
+  $('dup-open').addEventListener('click', async () => { await window.kdw.openExisting($('folder').value.trim(), $('name').value.trim()); window.kdw.answer({ cancel: true }); });
   $('change').addEventListener('click', async () => { const d = await window.kdw.browse(target || (job && job.out) || ''); if (d) { target = d; renderProgress(); } });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { if (mode === 'ask') window.kdw.answer({ cancel: true }); else window.kdw.close(); }

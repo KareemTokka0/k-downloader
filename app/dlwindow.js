@@ -77,6 +77,16 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
     const r = await dialog.showOpenDialog(x ? x.win : undefined, { defaultPath: dir && fs.existsSync(dir) ? dir : getSettings().out, properties: ['openDirectory', 'createDirectory'] });
     return r.canceled || !r.filePaths[0] ? '' : r.filePaths[0];
   });
+  // A file of the same name already in the chosen folder: the window asks rename / overwrite / open it.
+  const safeName = (n) => typeof n === 'string' && n.length < 200 && !/[<>:"/\\|?*\u0000-\u001f]/.test(n) && !/^\.+$/.test(n);
+  ipcMain.handle('kdw:exists', (e, dir, name) => (entryOf(e) && typeof dir === 'string' && path.isAbsolute(dir) && safeName(name) ? fs.existsSync(path.join(dir, name)) : false));
+  ipcMain.handle('kdw:freeName', (e, dir, name) => {
+    if (!entryOf(e) || typeof dir !== 'string' || !path.isAbsolute(dir) || !safeName(name)) return name;
+    const ext = path.extname(name); const base = path.basename(name, ext);
+    for (let i = 2; i < 1000; i++) { const n = `${base} (${i})${ext}`; if (!fs.existsSync(path.join(dir, n))) return n; }
+    return name;
+  });
+  ipcMain.handle('kdw:openExisting', (e, dir, name) => { if (entryOf(e) && typeof dir === 'string' && path.isAbsolute(dir) && safeName(name) && fs.existsSync(path.join(dir, name))) shell.openPath(path.join(dir, name)); });
   ipcMain.handle('kdw:job', async (e, id) => {
     if (!/^[a-f0-9]{12}$/.test(String(id))) return null;
     const r = await api('GET', `/jobs/${id}`);

@@ -328,6 +328,8 @@ function createTray() {
   tray.setToolTip('K Downloader by Kareem Waheed');
   const menu = () => Menu.buildFromTemplate([
     { label: 'Open K Downloader', click: () => showWindow() },
+    { label: 'Downloads manager', click: () => manager.show() },
+    ...(manager.shutdownPending() ? [{ label: 'Cancel shutdown', click: () => { manager.cancelShutdown(); createTrayMenu(); } }] : []),
     { label: 'Paste links', click: () => showWindow('links') },
     { label: 'Open downloads folder', click: () => { fs.mkdirSync(settings.out, { recursive: true }); shell.openPath(settings.out); } },
     { type: 'separator' },
@@ -348,6 +350,9 @@ let createTrayMenu = () => {};
 // Asks where to save (with every drive's free space), then shows that download's progress: app/dlwindow.js.
 const downloadWindows = require('./dlwindow.js')({ api, getSettings: () => settings, saveSettings, icon: ICON });
 const askSave = (p) => downloadWindows.ask(p);
+// The downloads manager (every download, the queue, category folders, the scheduler): app/manager.js.
+const manager = require('./manager.js')({ api, getSettings: () => settings, saveSettings, icon: ICON, showDownload: (id) => downloadWindows.show(id), log: (t) => logLine(t) });
+ipcMain.handle('kd:manager', () => manager.show());
 
 // A copied download link offers itself in a small popup: app/clipwatch.js. A file opens the download window (name,
 // size, folder) even when "Ask where to save" is off; a video page opens the app on it to pick a quality.

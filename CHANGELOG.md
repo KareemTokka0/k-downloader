@@ -1,6 +1,22 @@
 # Changelog
 
 ## 3.14.2 (2026-12-10)
+- **Downloads manager window** (tray menu, Settings, or "Manager" above the Downloads list): every download in one
+  list with name, size, progress, speed, time left, status and folder; filters by category (Video, Music,
+  Programs, Compressed, Documents, Other) and by status; sort by any column; drag to reorder; right-click menu
+  (open, open folder, download window, resume / start now, pause, restart, add to or remove from the queue, move
+  up / down, speed limit, delete from the list, delete the file to the Recycle Bin). Arabic or English.
+- **Download queue:** how many run at once (1–8, default 3), the rest wait in order. "Download later" puts a file
+  in the queue, which runs with Start queue (or the scheduler) and stops by itself when it is empty. Stop queue
+  pauses its running files; Start queue continues them. The queue, its order, paused items and limits survive a
+  restart or a crash, and files continue from their parts.
+- **Speed limit** for all downloads (shared by the running ones) and per download; a new limit reaches running
+  files at once.
+- **Save folder per category**, for files from the browser or copied links (outside projects).
+- **Scheduler:** start the queue every day at a set time; when the queue is done do nothing, sleep, or shut down
+  the PC after a one-minute warning that the tray icon can cancel.
+- **Same file name in the chosen folder:** the download window offers rename, overwrite, or open the existing file.
+- `docs/مقارنة IDM.md`: what IDM has and where K Downloader stands.
 - **The download window opens by itself for every file the browser hands over**, before anything is written,
   whatever version of the extension Chrome is still running (Chrome keeps an unpacked extension's old code until
   it is reloaded, and older copies did not ask for the window).

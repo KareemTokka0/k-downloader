@@ -187,7 +187,7 @@ const tree = (d) => { const out = []; const walk = (p) => { for (const n of fs.r
       assert(!fs.existsSync(path.join(OUT, 'renamed.bin')), 'also written to the default folder');
     });
 
-    await t('Save-as "Later" waits paused; the same link again is the same job', async () => {
+    await t('Save-as "Later" waits in the queue; the same link again is the same job; Start queue runs it', async () => {
       const appLoop = setInterval(async () => {
         const c = (await req('GET', '/app/commands', null, auth).catch(() => ({ data: {} }))).data;
         for (const cmd of (c && c.commands) || []) {
@@ -197,12 +197,14 @@ const tree = (d) => { const out = []; const walk = (p) => { for (const n of fs.r
       await sleep(800);
       const body = { url: 'http://127.0.0.2:18093/small.bin?later', title: 'later', option: { kind: 'file', name: 'small.bin' }, ask: true };
       const r = await req('POST', '/download', body, auth);
-      let j; for (let i = 0; i < 40; i++) { j = (await req('GET', `/jobs/${r.data.id}`, null, auth)).data; if (j.status === 'paused') break; await sleep(250); }
-      assert(j.status === 'paused', 'status ' + j.status);
+      let j; for (let i = 0; i < 40; i++) { j = (await req('GET', `/jobs/${r.data.id}`, null, auth)).data; if (j.later && j.stage !== 'asking') break; await sleep(250); }
+      await sleep(1500);
+      j = (await req('GET', `/jobs/${r.data.id}`, null, auth)).data;
+      assert(j.later && j.status === 'queued', 'should wait in the queue: ' + j.status);
       const again = await req('POST', '/download', body, auth);
       assert(again.data.id === r.data.id, 'a second job was made for the same link');
       clearInterval(appLoop);
-      await req('POST', `/jobs/${r.data.id}/resume`, {}, auth);
+      await req('POST', '/queue/start', {}, auth);
       j = await waitJob(r.data.id);
       assert(j.status === 'done' && fs.existsSync(path.join(OTHER, 'later.bin')), `${j.status} ${j.error}`);
     });

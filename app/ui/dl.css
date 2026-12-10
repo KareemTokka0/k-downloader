@@ -50,3 +50,5 @@ select.field { padding: 4px 8px; }
 #moves { margin-top: 8px; }
 .actions { margin-top: auto; padding-top: 14px; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); }
 .credit { font-size: 11px; }
+.dup { margin-top: 8px; }
+.small-gap { gap: 6px; margin-top: 6px; flex-wrap: wrap; }

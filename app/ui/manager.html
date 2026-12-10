@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>K Downloader — Downloads</title>
+<link rel="stylesheet" href="manager.css">
+</head>
+<body>
+<header class="bar">
+  <button id="q-toggle" class="btn primary" type="button"></button>
+  <span class="sep"></span>
+  <button id="b-resume" class="btn" type="button" data-t="resume"></button>
+  <button id="b-pause" class="btn" type="button" data-t="pause"></button>
+  <button id="b-delete" class="btn" type="button" data-t="delete"></button>
+  <button id="b-up" class="btn icon" type="button" data-title="moveUp">▲</button>
+  <button id="b-down" class="btn icon" type="button" data-title="moveDown">▼</button>
+  <span class="sep"></span>
+  <label class="ctl"><span data-t="atOnce"></span> <select id="max"></select></label>
+  <label class="ctl"><span data-t="limit"></span> <input id="limit" type="number" min="0" step="50" class="num"> <span class="muted">KB/s</span></label>
+  <span class="grow"></span>
+  <button id="b-import" class="btn" type="button" data-t="import"></button>
+  <button id="b-export" class="btn" type="button" data-t="export"></button>
+  <button id="b-settings" class="btn" type="button" data-t="settings"></button>
+  <button id="lang" class="link" type="button"></button>
+</header>
+
+<div class="main">
+  <nav id="side" class="side"></nav>
+  <section class="list">
+    <table id="table">
+      <thead><tr id="head"></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" class="empty muted" hidden></div>
+  </section>
+  <aside id="settings" class="settings" hidden>
+    <h3 data-t="catFolders"></h3>
+    <p class="muted small" data-t="catHelp"></p>
+    <div id="cats"></div>
+    <h3 data-t="scheduler"></h3>
+    <label class="check"><input id="s-on" type="checkbox"> <span data-t="startAt"></span> <input id="s-time" type="time" class="num"></label>
+    <label class="ctl block"><span data-t="whenDone"></span>
+      <select id="s-after"></select>
+    </label>
+    <p class="muted small" data-t="afterHelp"></p>
+    <h3 data-t="more"></h3>
+    <label class="check"><input id="p-notify" type="checkbox"> <span data-t="notifyDone"></span></label>
+    <label class="ctl block"><span data-t="proxy"></span></label>
+    <div class="row"><input id="p-proxy" class="num wide" placeholder="http://127.0.0.1:8080" spellcheck="false"><button id="p-proxy-save" class="btn" type="button" data-t="save"></button></div>
+    <p id="p-proxy-note" class="muted small" data-t="proxyHelp"></p>
+  </aside>
+</div>
+
+<footer id="status" class="status muted"></footer>
+
+<div id="menu" class="menu" hidden></div>
+<div id="modal" class="modal" hidden>
+  <div class="box">
+    <div id="m-text"></div>
+    <input id="m-input" type="number" min="0" step="50" class="num">
+    <div class="row end"><button id="m-cancel" class="btn" type="button" data-t="cancel"></button><button id="m-ok" class="btn primary" type="button" data-t="ok"></button></div>
+  </div>
+</div>
+<script src="manager.js"></script>
+</body>
+</html>

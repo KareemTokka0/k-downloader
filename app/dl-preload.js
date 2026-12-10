@@ -13,4 +13,7 @@ contextBridge.exposeInMainWorld('kdw', {
   showFile: (file, dir) => ipcRenderer.invoke('kdw:showFile', file, dir),
   lang: (l) => ipcRenderer.invoke('kdw:lang', l),
   close: () => ipcRenderer.invoke('kdw:close'),
+  exists: (dir, name) => ipcRenderer.invoke('kdw:exists', dir, name),
+  freeName: (dir, name) => ipcRenderer.invoke('kdw:freeName', dir, name),
+  openExisting: (dir, name) => ipcRenderer.invoke('kdw:openExisting', dir, name),
 });

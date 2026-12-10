@@ -36,6 +36,40 @@ const PROJECTS = setting('KD_PROJECTS', 'projects') || '';
 const PROJECT_FILE = path.join(DATA, 'project.json');
 const BUCKETS = { brief: '01 Brief', references: '02 References', footage: '03 Footage', photos: '04 Photos', exports: '05 Exports' };
 const QUEUE_FILE = path.join(DATA, 'queue.json');
+// The download queue, like a download manager's: how many run at once, the speed limit (KB/s, 0 = none), whether
+// the queue of "download later" items is running, and a save folder per category. Changed live by the app.
+const QUEUE_CONFIG_FILE = path.join(DATA, 'queue-config.json');
+const CATEGORIES = ['video', 'music', 'programs', 'compressed', 'documents', 'other'];
+const queueCfg = (() => {
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(QUEUE_CONFIG_FILE, 'utf8').replace(/^\uFEFF/, '')); } catch { /* first run */ }
+  const cfg = { maxParallel: 3, speedLimit: 0, running: false, categories: {}, finishedAt: 0, proxy: '' };
+  if (validProxy(saved.proxy)) cfg.proxy = saved.proxy;
+  if (Number.isInteger(saved.maxParallel) && saved.maxParallel >= 1 && saved.maxParallel <= 8) cfg.maxParallel = saved.maxParallel;
+  if (Number.isFinite(saved.speedLimit) && saved.speedLimit >= 0) cfg.speedLimit = Math.floor(saved.speedLimit);
+  cfg.running = saved.running === true;
+  if (saved.categories && typeof saved.categories === 'object') for (const c of CATEGORIES) if (typeof saved.categories[c] === 'string' && path.isAbsolute(saved.categories[c])) cfg.categories[c] = saved.categories[c];
+  return cfg;
+})();
+// A proxy for downloads (empty = none): http://, https:// or socks5:// with a host and port, nothing else.
+function validProxy(p) { return typeof p === 'string' && p.length < 300 && /^(https?|socks5h?):\/\/([^\s:@/]+(:[^\s@/]*)?@)?[\w.-]+:\d{2,5}\/?$/i.test(p); }
+const saveQueueCfg = () => { try { fs.writeFileSync(QUEUE_CONFIG_FILE, JSON.stringify(queueCfg, null, 2)); } catch { /* disk */ } };
+const CATEGORY_EXT = {
+  video: 'mp4 mkv avi mov wmv flv webm m4v ts m2ts mpg mpeg 3gp mxf',
+  music: 'mp3 m4a aac flac wav ogg opus wma aiff',
+  programs: 'exe msi msix appx apk xapk dmg pkg deb rpm',
+  compressed: 'rar zip 7z tar gz tgz bz2 xz zst iso img cab',
+  documents: 'pdf doc docx xls xlsx ppt pptx txt rtf odt ods epub csv psd ai indd',
+};
+// A file's category from its name (or the job's kind): Video, Music, Programs, Compressed, Documents, Other.
+function categoryOf(name, kind) {
+  if (kind && kind !== 'file') return ['audio'].includes(kind) ? 'music' : ['video', 'cut'].includes(kind) || !kind ? 'video' : 'other';
+  const n = String(name || '').toLowerCase();
+  if (/\.(r\d{2}|z\d{2}|\d{3})$|\.part\d+\.rar$/.test(n)) return 'compressed';
+  const ext = (n.match(/\.([a-z0-9]{1,5})$/) || [])[1];
+  for (const c of Object.keys(CATEGORY_EXT)) if (ext && CATEGORY_EXT[c].split(' ').includes(ext)) return c;
+  return 'other';
+}
 const SOURCES_FILE = path.join(DATA, 'sources.json');
 // Social-format presets: the picture is scaled to cover the frame and centre-cropped, as H.264 for upload.
 const PRESETS = {
@@ -89,7 +123,6 @@ const TOKEN_FILE = path.join(DATA, 'pairing-code.txt');
 const USERSCRIPT = path.join(ROOT, 'kareem-downloader.user.js');
 const USERSCRIPT_PATH = '/kareem-downloader.user.js';
 
-const MAX_CONCURRENT = 2;
 const MAX_KEPT_JOBS = 50;
 const MAX_HISTORY = 1000;
 const MAX_PLAYLIST = 300;
@@ -154,6 +187,7 @@ function baseArgs() {
     '--compat-options', 'no-certifi',
     '--ffmpeg-location', BIN,
     '--js-runtimes', `node:${NODE_RUNTIME}`,
+    ...(queueCfg.proxy ? ['--proxy', queueCfg.proxy] : []),
   ];
   // The browser's logins win over a hand-made cookies.txt.
   if (cookieState.count && fs.existsSync(BROWSER_COOKIES)) args.push('--cookies', BROWSER_COOKIES);
@@ -410,8 +444,9 @@ let queueTimer = 0;
 function saveQueue() {
   clearTimeout(queueTimer);
   queueTimer = setTimeout(() => {
-    const pending = [...jobs.values()].filter((j) => ['queued', 'running', 'asking'].includes(j.status)).map((j) => ({
+    const pending = [...jobs.values()].filter((j) => ['queued', 'running', 'asking', 'paused'].includes(j.status)).sort((a, b) => a.order - b.order).map((j) => ({
       url: j.url, title: j.title, option: { ...j.option, cookie: undefined }, folder: j.folder, base: j.base, videoId: j.videoId, key: j.key, force: j.force, fallbackToFile: j.fallbackToFile, attempts: j.attempts || 0,
+      paused: j.status === 'paused', later: Boolean(j.later), limit: j.limit || 0, queuePaused: Boolean(j.queuePaused), size: j.size || 0,
     }));
     try { fs.writeFileSync(QUEUE_FILE, JSON.stringify(pending)); } catch { /* disk */ }
   }, 300);
@@ -422,10 +457,18 @@ function restoreQueue() {
   if (!Array.isArray(saved)) return 0;
   for (const s of saved) {
     if (!s || !validUrl(s.url) || !s.option || typeof s.option !== 'object') continue;
-    const job = createJob(s.url, s.title, s.option, { folder: s.folder, base: s.base, videoId: s.videoId, key: s.key, force: s.force, fallbackToFile: s.fallbackToFile });
+    const job = createJob(s.url, s.title, s.option, { folder: s.folder, base: s.base, videoId: s.videoId, key: s.key, force: s.force, fallbackToFile: s.fallbackToFile, hold: true });
     job.attempts = Number(s.attempts) || 0;
+    job.later = s.later === true;
+    job.limit = Number(s.limit) > 0 ? Math.floor(Number(s.limit)) : 0;
+    job.queuePaused = s.queuePaused === true;
+    if (Number(s.size) > 0) job.size = Number(s.size);
     job.extra = 'resumed after restart';
+    // A paused file keeps its place and its parts; it is not also listed as an unfinished leftover.
+    if (job.option.kind === 'file') { job.partialDir = path.join(filesFor(job.out), crypto.createHash('sha1').update(job.url).digest('hex').slice(0, 16)); forgetUnfinished(job.partialDir); }
+    job.status = s.paused ? 'paused' : 'queued';
   }
+  pump();
   return saved.length;
 }
 
@@ -472,6 +515,7 @@ function buildArgs(job) {
   const args = [
     ...commonArgs(job),
     '--no-quiet', '--progress', '--newline',
+    ...(speedLimitOf(job) ? ['--limit-rate', `${speedLimitOf(job)}K`] : []),
     '--embed-metadata', '--concurrent-fragments', '4',
     '--progress-template', 'download:OXP|%(progress.status)s|%(progress._percent_str)s|%(progress.speed)s|%(progress.eta)s',
     '--print', 'after_move:OXDONE|%(filepath)s',
@@ -516,7 +560,8 @@ function publicJob(j, withPath) {
     percent: j.percent, speed: j.speed, eta: j.eta, pass: j.pass, total: j.total || 0, kind: j.option.kind, extra: j.status === 'asking' ? 'Choose where to save it in the window that opened' : j.extra || '',
     error: j.error, errorCode: j.errorCode, hasFile: Boolean(j.file),
     videoId: j.videoId, key: j.key, size: j.size || 0,
-    ...(withPath ? { out: j.out || '' } : {}),
+    category: categoryOf(j.file ? path.basename(j.file) : j.option.name || j.title, j.option.kind), order: j.order, later: Boolean(j.later), limit: j.limit || 0,
+    ...(withPath ? { out: j.out || '', url: j.url } : {}),
     // Not enough space: how much is needed and free, and every drive, so the app can offer one with room.
     ...(j.space ? { space: j.space, drives: drives() } : {}),
   };
@@ -1132,9 +1177,11 @@ async function downloadFileOnce(job) {
     '--file-allocation=none', '--auto-file-renaming=false', '--allow-overwrite=true', '--remote-time=true',
     '--content-disposition-default-utf8=true', '--max-tries=5', '--retry-wait=3', '--connect-timeout=20', '--timeout=60',
     '--summary-interval=1', '--console-log-level=warn', '--download-result=hide', '--user-agent', BROWSER_UA,
+    ...(queueCfg.proxy ? [`--all-proxy=${queueCfg.proxy}`] : []),
     ...(cookieState.count && fs.existsSync(BROWSER_COOKIES) ? ['--load-cookies', BROWSER_COOKIES] : []),
   ];
   if (option.name) args.push('--out', option.name);
+  if (speedLimitOf(job)) args.push(`--max-download-limit=${speedLimitOf(job)}K`);
   if (option.referer) args.push('--referer', option.referer);
   if (option.cookie) args.push(`--header=Cookie: ${option.cookie}`);
   args.push('--', job.url);
@@ -1277,17 +1324,38 @@ async function downloadSubtitle(job) {
 
 function pump() {
   const running = [...jobs.values()].filter((j) => j.status === 'running').length;
-  let free = MAX_CONCURRENT - running;
-  for (const job of jobs.values()) {
+  let free = queueCfg.maxParallel - running;
+  const waiting = [...jobs.values()].filter((j) => j.status === 'queued').sort((a, b) => a.order - b.order);
+  for (const job of waiting) {
     if (free <= 0) break;
-    // A job waiting for its retry time stays queued but is not started yet.
-    if (job.status === 'queued' && !(job.notBefore > Date.now())) {
-      startJob(job);
-      free -= 1;
-    }
+    // A job waiting for its retry time stays queued but is not started yet; "later" waits for Start queue.
+    if (job.notBefore > Date.now() || (job.later && !queueCfg.running)) continue;
+    startJob(job);
+    if (job.later) queueCfg.startedSome = true;
+    free -= 1;
+  }
+  // The queue ran and has nothing left: it stops, and the app may do what was chosen ("when done").
+  if (queueCfg.running && queueCfg.startedSome && ![...jobs.values()].some((j) => j.later && ['queued', 'running', 'asking'].includes(j.status))) {
+    Object.assign(queueCfg, { running: false, startedSome: false, finishedAt: Date.now() });
+    saveQueueCfg();
   }
   pruneJobs();
   saveQueue();
+}
+
+// The speed limit for one download in KB/s (0 = none): its own limit, and the global one shared by those running.
+function speedLimitOf(job) {
+  const n = Math.max(1, [...jobs.values()].filter((j) => j.status === 'running').length);
+  const shared = queueCfg.speedLimit ? Math.max(8, Math.floor(queueCfg.speedLimit / n)) : 0;
+  const own = job.limit || 0;
+  return own && shared ? Math.min(own, shared) : own || shared;
+}
+// A new limit reaches running files at once: aria2 stops and continues from its parts with the new limit.
+function reapplyLimits() {
+  for (const j of jobs.values()) {
+    if (j.status !== 'running' || j.option.kind !== 'file' || !j.proc || j.stage !== 'download' || j.cancelled) continue;
+    j.requeue = true; j.cancelled = true; killTree(j.proc);
+  }
 }
 
 // Connection problems get three more tries, spaced out, before a job is given up.
@@ -1317,6 +1385,11 @@ async function finishClip(job) {
   }
 }
 
+let orderSeq = 0;
+function queueState() {
+  const { maxParallel, speedLimit, running, categories, finishedAt, proxy } = queueCfg;
+  return { maxParallel, speedLimit, running, categories, finishedAt, proxy, waiting: [...jobs.values()].filter((j) => j.later && j.status === 'queued').length };
+}
 function pruneJobs() {
   const finished = [...jobs.values()].filter((j) => !['queued', 'running', 'asking', 'paused'].includes(j.status));
   for (const j of finished.slice(0, Math.max(0, finished.length - MAX_KEPT_JOBS))) jobs.delete(j.id);
@@ -1376,7 +1449,9 @@ async function startJob(job) {
       pump();
       return;
     }
-    if (job.pausing) {
+    if (job.requeue) {
+      Object.assign(job, { status: 'queued', stage: 'prepare', cancelled: false, requeue: false });
+    } else if (job.pausing) {
       // Paused by the user: the parts stay where they are and the download continues from there on Resume.
       Object.assign(job, { status: 'paused', cancelled: false, pausing: false });
     } else if (job.cancelled) {
@@ -1514,6 +1589,7 @@ function createJob(url, title, option, extra = {}) {
     // 'asking': waiting for the user to choose where to save it (Save-as window in the app).
     status: extra.hold ? 'asking' : 'queued', stage: 'prepare', percent: 0, speed: 0, eta: 0, pass: 0,
     error: '', errorCode: '', file: '', proc: null, cancelled: false,
+    order: ++orderSeq, later: false, limit: 0,
   };
   job.tmp = tmpFor(job.out, id);
   jobs.set(id, job);
@@ -1547,8 +1623,9 @@ async function askWhere(job) {
       const name = r.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim().slice(0, 150);
       if (name && !/^\.+$/.test(name)) job.option.name = name;
     }
-    // "Later": kept in the list, paused, until Resume.
-    if (file && r.later) { job.status = 'paused'; pump(); return; }
+    if (r.overwrite === true) job.force = true;
+    // "Later": into the queue; it starts with Start queue (or the scheduler), or Resume / Start now.
+    if (r.later) { job.later = true; }
   } catch { /* the app did not answer: default folder */ }
   if (job.status === 'asking') { job.status = 'queued'; pump(); }
 }
@@ -1563,12 +1640,52 @@ function pauseJob(job) {
   killTree(job.proc);
   return true;
 }
-function resumeJob(job) {
+function resumeJob(job, { keepLater } = {}) {
   if (job.status !== 'paused' && job.status !== 'error') return false;
   if (job.partialDir) forgetUnfinished(job.partialDir);
-  Object.assign(job, { status: 'queued', stage: 'prepare', error: '', errorCode: '', space: null, cancelled: false, pausing: false, attempts: 0, notBefore: 0, extra: '' });
+  Object.assign(job, { status: 'queued', stage: 'prepare', error: '', errorCode: '', space: null, cancelled: false, pausing: false, attempts: 0, notBefore: 0, extra: '', queuePaused: false });
+  // Resume pressed by the user starts it now; the queue resuming its own items keeps them in the queue.
+  if (!keepLater) job.later = false;
   pump();
   return true;
+}
+// Restart: from the beginning, in the same folder (parts and the finished file of this download are not reused).
+function restartJob(job) {
+  if (['running', 'asking'].includes(job.status)) return false;
+  if (job.partialDir) { removePartial(job.partialDir); forgetUnfinished(job.partialDir); job.partialDir = ''; }
+  Object.assign(job, { status: 'queued', stage: 'prepare', percent: 0, speed: 0, eta: 0, total: 0, file: '', error: '', errorCode: '', space: null, cancelled: false, pausing: false, attempts: 0, notBefore: 0, extra: '', later: false, queuePaused: false });
+  job.order = ++orderSeq;
+  pump();
+  return true;
+}
+// Moves a waiting job one place up or down among the jobs that have not finished.
+function moveInQueue(job, dir) {
+  // Among the ones still waiting (running ones keep their place: they already started).
+  const list = [...jobs.values()].filter((j) => ['queued', 'paused', 'asking', 'error'].includes(j.status)).sort((a, b) => a.order - b.order);
+  const i = list.indexOf(job);
+  const k = i + (dir === 'up' ? -1 : 1);
+  if (i < 0 || k < 0 || k >= list.length) return false;
+  [job.order, list[k].order] = [list[k].order, job.order];
+  pump();
+  return true;
+}
+function startQueue() {
+  queueCfg.running = true; queueCfg.startedSome = false;
+  // Items the queue paused when it was stopped go on again.
+  for (const j of jobs.values()) if (j.status === 'paused' && j.queuePaused) resumeJob(j, { keepLater: true });
+  saveQueueCfg();
+  pump();
+  // Nothing to run: it stops again at once, without a "done" (nothing was downloaded).
+  if (![...jobs.values()].some((j) => j.later && ['queued', 'running', 'asking'].includes(j.status))) { queueCfg.running = false; saveQueueCfg(); }
+}
+function stopQueue() {
+  queueCfg.running = false; queueCfg.startedSome = false;
+  for (const j of jobs.values()) {
+    if (!j.later) continue;
+    if (j.status === 'running' && j.option.kind === 'file') { pauseJob(j); j.queuePaused = true; }
+  }
+  saveQueueCfg();
+  pump();
 }
 
 function cancelJob(job) {
@@ -1778,6 +1895,7 @@ async function route(req, res) {
   }
 
   if (req.method === 'GET' && pathname === '/unfinished') return send(res, 200, { items: publicUnfinished(), keepDays: KEEP_DAYS, partials: PARTIALS });
+  if (req.method === 'GET' && pathname === '/queue') return send(res, 200, queueState());
   if (req.method === 'GET' && pathname === '/disk') return send(res, 200, { drives: drives(), out: { path: OUT, drive: driveOf(OUT), free: freeBytes(OUT) }, cache: { path: CACHE, drive: driveOf(CACHE), free: freeBytes(CACHE) } });
   if (req.method === 'GET' && pathname === '/update') return send(res, 200, updateState);
   if (req.method === 'GET' && pathname === '/gpu') {
@@ -1863,7 +1981,15 @@ async function route(req, res) {
     // ask 'always': a link the user chose from the clipboard popup opens the download window in any case.
     const fromBrowser = body.ask === true || /^(chrome|extension|moz)-extension:\/\//i.test(String(req.headers.origin || ''));
     const ask = appOnline() && (body.ask === 'always' || (ASK_WHERE && fromBrowser && !currentProject()));
-    const job = createJob(url, body.title, option, { ...extra, hold: ask });
+    // From the browser or the clipboard, outside a project: the category's own folder, when one is set.
+    if ((fromBrowser || body.ask === 'always') && !currentProject() && !body.folder && !extra.base) {
+      const dir = queueCfg.categories[categoryOf(option.name || (() => { try { return decodeURIComponent(new URL(url).pathname.split('/').pop()); } catch { return ''; } })(), option.kind)];
+      if (dir) extra.base = dir;
+    }
+    // later: straight into the queue (it starts with Start queue), like a download manager's "Download later".
+    const later = body.later === true;
+    const job = createJob(url, body.title, option, { ...extra, hold: ask || later });
+    if (later) { job.later = true; if (!ask) { job.status = 'queued'; pump(); } }
     if (ask) askWhere(job);
     return send(res, 200, publicJob(job, wantsPaths(req)));
   }
@@ -2060,10 +2186,54 @@ async function route(req, res) {
     return send(res, 200, { ok: true });
   }
 
-  const m = pathname.match(/^\/jobs\/([a-f0-9]{12})\/(cancel|reveal|remove|pause|resume|move)$/);
+  // The queue: settings, start / stop, and the order of the waiting downloads.
+  if (pathname === '/queue/config') {
+    if (Number.isInteger(body.maxParallel) && body.maxParallel >= 1 && body.maxParallel <= 8) queueCfg.maxParallel = body.maxParallel;
+    let limitChanged = false;
+    if (Number.isFinite(body.speedLimit) && body.speedLimit >= 0 && body.speedLimit <= 10 ** 7) { limitChanged = queueCfg.speedLimit !== Math.floor(body.speedLimit); queueCfg.speedLimit = Math.floor(body.speedLimit); }
+    if (body.categories && typeof body.categories === 'object') {
+      for (const c of CATEGORIES) {
+        const v = body.categories[c];
+        if (v === '') delete queueCfg.categories[c];
+        else if (typeof v === 'string' && path.isAbsolute(v)) queueCfg.categories[c] = path.resolve(v);
+      }
+    }
+    if (body.proxy === '' || validProxy(body.proxy)) queueCfg.proxy = body.proxy;
+    else if (body.proxy !== undefined) return send(res, 400, { error: 'The proxy must look like http://host:port or socks5://host:port.' });
+    saveQueueCfg();
+    if (limitChanged) reapplyLimits();
+    pump();
+    return send(res, 200, queueState());
+  }
+  if (pathname === '/queue/start') { startQueue(); return send(res, 200, queueState()); }
+  if (pathname === '/queue/stop') { stopQueue(); return send(res, 200, queueState()); }
+  if (pathname === '/queue/order') {
+    // ids: the new order of (some of) the jobs; they take the places those jobs had, in this order.
+    const list = (Array.isArray(body.ids) ? body.ids : []).map((x) => jobs.get(String(x))).filter(Boolean);
+    const places = list.map((j) => j.order).sort((a, b) => a - b);
+    list.forEach((j, i) => { j.order = places[i]; });
+    pump();
+    return send(res, 200, queueState());
+  }
+  const m = pathname.match(/^\/jobs\/([a-f0-9]{12})\/(cancel|reveal|remove|pause|resume|move|restart|up|down|limit|later)$/);
   if (m) {
     const job = jobs.get(m[1]);
     if (!job) return send(res, 404, { error: 'no such job' });
+    if (m[2] === 'restart' && !restartJob(job)) return send(res, 409, { error: 'This download is running.' });
+    if ((m[2] === 'up' || m[2] === 'down') && !moveInQueue(job, m[2])) return send(res, 409, { error: 'It cannot move further.' });
+    if (m[2] === 'limit') {
+      const kb = Number(body.kbps);
+      if (!Number.isFinite(kb) || kb < 0 || kb > 10 ** 7) return send(res, 400, { error: 'invalid request' });
+      job.limit = Math.floor(kb);
+      if (job.status === 'running' && job.option.kind === 'file' && job.proc && job.stage === 'download' && !job.cancelled) { job.requeue = true; job.cancelled = true; killTree(job.proc); }
+      saveQueue();
+    }
+    // Into the queue (or out of it): a waiting or paused download waits for Start queue.
+    if (m[2] === 'later') {
+      if (!['queued', 'paused', 'error'].includes(job.status)) return send(res, 409, { error: 'This download is running.' });
+      job.later = body.later !== false;
+      if (job.status !== 'queued') resumeJob(job, { keepLater: true }); else pump();
+    }
     if (m[2] === 'cancel') cancelJob(job);
     if (m[2] === 'pause' && !pauseJob(job)) return send(res, 409, { error: 'This download cannot be paused now.' });
     if (m[2] === 'resume' && !resumeJob(job)) return send(res, 409, { error: 'This download is not paused.' });

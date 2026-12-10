@@ -637,6 +637,7 @@ $('open-out').addEventListener('click', () => kd.openPath());
 $('change-out').addEventListener('click', async () => { $('out').textContent = await kd.chooseFolder('out'); });
 $('change-cache').addEventListener('click', async () => { await kd.chooseFolder('cache'); renderSettings(); });
 $('ask-where').addEventListener('change', async (e) => { await kd.setOption('askWhere', e.target.checked); renderSettings(); });
+$('open-manager').addEventListener('click', () => kd.manager());
 $('clip-watch').addEventListener('change', async (e) => { await kd.setOption('clipWatch', e.target.checked); renderSettings(); });
 $('partials').addEventListener('change', async (e) => { await kd.setOption('partials', e.target.value); renderSettings(); });
 $('keep-days').addEventListener('change', async (e) => { await kd.setOption('keepDays', Number(e.target.value)); renderSettings(); });
@@ -761,7 +762,7 @@ function renderJobs() {
   box.hidden = false;
   const active = lastJobs.filter((j) => ['queued', 'running', 'paused'].includes(j.status));
   box.replaceChildren(...[
-    h('div', { class: 'section', style: 'margin-top:0' }, active.length ? `Downloads · ${active.length} active` : 'Downloads'),
+    h('div', { class: 'section', style: 'margin-top:0' }, active.length ? `Downloads · ${active.length} active` : 'Downloads', ' ', h('button', { class: 'link', onclick: () => kd.manager() }, 'Manager')),
     ...lastJobs.slice(0, 40).map((j) => {
       const running = ['queued', 'running'].includes(j.status);
       const file = j.kind === 'file';

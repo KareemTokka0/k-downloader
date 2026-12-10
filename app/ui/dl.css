@@ -33,6 +33,11 @@ select.field { padding: 4px 8px; }
 .drive.on { border-color: var(--green); background: var(--deep); }
 .drive.small { opacity: .5; }
 .drive.small .meter i { background: var(--red); }
+.drive:disabled { cursor: not-allowed; }
+.drive em { font-style: normal; font-weight: 400; font-size: 11px; color: var(--red); }
+.where-row { margin-top: 10px; align-items: center; }
+.where-row .path { margin-top: 0; }
+#pdrives { margin-top: 8px; }
 .note { margin-top: 10px; min-height: 20px; font-size: 13px; }
 .note.err, .err { color: var(--red); }
 .note.ok { color: #86efac; }

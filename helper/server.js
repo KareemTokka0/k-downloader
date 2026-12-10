@@ -1386,6 +1386,8 @@ async function startJob(job) {
       job.error = e.message;
       job.errorCode = e.code || 'unknown';
       job.space = e.space || null;
+      // A file that stopped for space opens its window by itself, with the drives and a folder picker.
+      if (job.space && job.option.kind === 'file' && appOnline()) runInApp('dl.show', { id: job.id }, 5000).catch(() => {});
     }
   }
   job.speed = 0;
@@ -1842,17 +1844,25 @@ async function route(req, res) {
     const inFlight = [...jobs.values()].find((j) => ['queued', 'running'].includes(j.status)
       && j.videoId && j.key && j.videoId === String(extra.videoId || '') && j.key === String(extra.key || ''));
     if (inFlight) return send(res, 200, publicJob(inFlight));
-    // The same file link pressed twice while the first is still waiting, running or paused: one job, not two.
-    const sameFile = option.kind === 'file' && [...jobs.values()].find((j) => ['queued', 'running', 'asking', 'paused'].includes(j.status) && j.option.kind === 'file' && j.url === url);
+    // One file, one job: the same link (or the same file name, since sites hand out a new signed link on every
+    // click) caught again while the first is waiting, running, paused or stopped brings that job's window up.
+    const nameKey = (o) => String(o.name || '').trim().toLowerCase();
+    const sameFile = option.kind === 'file' && [...jobs.values()].find((j) => ['queued', 'running', 'asking', 'paused', 'error'].includes(j.status) && j.option.kind === 'file'
+      && (j.url === url || (nameKey(option) && nameKey(j.option) === nameKey(option))));
     if (sameFile) {
-      if (sameFile.status === 'asking' || sameFile.status === 'paused') runInApp('dl.show', { id: sameFile.id }, 5000).catch(() => {});
+      // A stopped one takes the fresh link and cookies: the old ones may have expired.
+      if (sameFile.status === 'error' || sameFile.status === 'paused') { sameFile.url = url; sameFile.option = { ...sameFile.option, ...option, name: sameFile.option.name || option.name }; }
+      if (sameFile.status !== 'running') runInApp('dl.show', { id: sameFile.id }, 5000).catch(() => {});
       return send(res, 200, publicJob(sameFile));
     }
     const existing = extra.force ? null : findDownloaded(String(extra.videoId || ''), String(extra.key || ''));
     if (existing) return send(res, 409, { error: 'already downloaded', duplicate: { id: existing.id, title: existing.title, label: existing.label } });
     // Started by the user in the browser (not Claude, not a playlist): ask where to save it, if that is switched on.
+    // Any request from the browser extension counts, whatever its version: Chrome keeps running an unpacked
+    // extension's old code until it is reloaded, and old copies did not say "ask".
     // ask 'always': a link the user chose from the clipboard popup opens the download window in any case.
-    const ask = appOnline() && (body.ask === 'always' || (ASK_WHERE && body.ask === true && !currentProject()));
+    const fromBrowser = body.ask === true || /^(chrome|extension|moz)-extension:\/\//i.test(String(req.headers.origin || ''));
+    const ask = appOnline() && (body.ask === 'always' || (ASK_WHERE && fromBrowser && !currentProject()));
     const job = createJob(url, body.title, option, { ...extra, hold: ask });
     if (ask) askWhere(job);
     return send(res, 200, publicJob(job, wantsPaths(req)));

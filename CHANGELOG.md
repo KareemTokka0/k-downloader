@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.14.2 (2026-12-10)
+- **The download window opens by itself for every file the browser hands over**, before anything is written,
+  whatever version of the extension Chrome is still running (Chrome keeps an unpacked extension's old code until
+  it is reloaded, and older copies did not ask for the window).
+- **One file, one entry.** The same file caught again (even with a new signed link) brings up its window instead
+  of adding a second or third entry; a stopped one takes the fresh link.
+- **A download that stopped for space is never a dead end.** Its window opens by itself and shows Change folder
+  (Windows' folder picker) and every drive with its free space; drives too small for the file are marked and
+  cannot be picked. Try again / Resume uses the folder chosen there, and the unfinished parts go there too. When no
+  drive is big enough it says how much to free on the biggest one, or to pick another folder. "Download later"
+  stays possible in the first window when space is short.
+
 ## 3.14.1 (2026-12-10)
 - **Download window, like a download manager.** A file the browser hands over opens a K Downloader window: name
   (can be changed), size, the folder (Browse, recent folders) and every drive with its free space, then Start,

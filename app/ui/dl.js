@@ -3,14 +3,14 @@
 
 const T = {
   en: {
-    other: 'عربي', fileName: 'File name', saveIn: 'Save in', browse: 'Browse...', recent: 'Recent folders', drives: 'Drives',
+    other: 'عربي', fileName: 'File name', saveIn: 'Save in', browse: 'Change folder...', tooSmall: 'too small', chosen: (p) => `Will save in ${p}`, recent: 'Recent folders', drives: 'Drives',
     status: 'Status', downloaded: 'Downloaded', speed: 'Speed', left: 'Time left',
     start: 'Start download', later: 'Download later', cancel: 'Cancel', pause: 'Pause', resume: 'Resume', retry: 'Try again',
     open: 'Open file', openFolder: 'Open folder', close: 'Close', hide: 'Hide',
     size: (s) => `Size: ${s}`, sizeUnknown: 'Size not known yet (checked again before writing)', free: (s) => `${s} free`,
     fits: (d, f) => `Fits: ${f} stays free on ${d} after this download.`,
     noRoom: (need, d, free) => `Not enough space on ${d}. This file needs ${need} and ${free} is free. Pick a drive with room:`,
-    noDriveFits: (need) => `No drive has ${need} free. Free some space first.`,
+    noDriveFits: (need, more, d) => `No drive has ${need} free. Free ${more} on ${d}, or pick another folder (Change folder).`,
     spaceErr: (need, d, free) => `Not enough space on ${d}: this download needs ${need} and only ${free} is free. Free some space, or save it on another drive.`,
     pickFolder: 'Choose a folder to save in.',
     starting: 'Starting...', asking: 'Waiting for your answer', queued: 'In the queue', running: 'Downloading', paused: 'Paused',
@@ -19,14 +19,14 @@ const T = {
     confirmCancel: 'Cancel this download? The part already downloaded is deleted.', savedIn: (p) => `Saved in ${p}`, savingIn: (p) => `Saving in ${p}`,
   },
   ar: {
-    other: 'English', fileName: 'اسم الملف', saveIn: 'يتحفظ في', browse: 'اختيار...', recent: 'فولدرات استخدمتها', drives: 'الأقراص',
+    other: 'English', fileName: 'اسم الملف', saveIn: 'يتحفظ في', browse: 'غيّر الفولدر...', tooSmall: 'مش كفاية', chosen: (p) => `هيتحفظ في ${p}`, recent: 'فولدرات استخدمتها', drives: 'الأقراص',
     status: 'الحالة', downloaded: 'اتنزّل', speed: 'السرعة', left: 'الوقت الباقي',
     start: 'ابدأ التحميل', later: 'حمّل بعدين', cancel: 'إلغاء', pause: 'إيقاف مؤقت', resume: 'كمّل', retry: 'جرّب تاني',
     open: 'افتح الملف', openFolder: 'افتح الفولدر', close: 'إغلاق', hide: 'إخفاء',
     size: (s) => `الحجم: ${s}`, sizeUnknown: 'الحجم لسه مش معروف (هيتشيك تاني قبل الكتابة)', free: (s) => `${s} فاضي`,
     fits: (d, f) => `المساحة كفاية: هيفضل ${f} فاضي على ${d} بعد التحميل.`,
     noRoom: (need, d, free) => `المساحة مش كفاية على ${d}، الملف محتاج ${need} والفاضي ${free}. اختار قرص فيه مساحة:`,
-    noDriveFits: (need) => `مفيش قرص فيه ${need} فاضي. فضّي مساحة الأول.`,
+    noDriveFits: (need, more, d) => `مفيش قرص فيه ${need} فاضي. فضّي ${more} على ${d}، أو اختار فولدر تاني (غيّر الفولدر).`,
     spaceErr: (need, d, free) => `المساحة مش كفاية على ${d}: التحميل محتاج ${need} والفاضي ${free} بس. فضّي مساحة أو احفظه على قرص تاني.`,
     pickFolder: 'اختار فولدر تحفظ فيه.',
     starting: 'بيبدأ...', asking: 'مستني ردّك', queued: 'في الطابور', running: 'بيحمّل', paused: 'متوقف مؤقتًا',
@@ -45,6 +45,8 @@ let drives = [];
 let job = null;
 let mode = 'ask';
 let timer = null;
+let target = ''; // the folder chosen in the progress window for Try again / Resume (empty = where it was)
+let diskAt = 0;
 const t = (k, ...a) => { const v = T[L][k]; return typeof v === 'function' ? v(...a) : v || k; };
 
 const bytes = (b) => {
@@ -88,12 +90,21 @@ $('lang').addEventListener('click', async () => { L = await window.kdw.lang(L ==
 function driveButtons(box, onPick, selected, required) {
   box.replaceChildren(...drives.map((d) => {
     const used = d.total ? Math.min(100, Math.round((1 - d.free / d.total) * 100)) : 0;
-    const small = required && d.free < required;
+    // A drive too small for this file is shown, marked and disabled: it says why it cannot be picked.
+    const small = Boolean(required && d.free < required);
     const meter = el('i'); meter.style.width = `${used}%`;
-    return el('button', { class: `drive${selected === d.drive.toUpperCase() ? ' on' : ''}${small ? ' small' : ''}`, type: 'button', title: folderFor(d.drive), onclick: () => onPick(d) },
-      el('b', {}, d.drive), el('small', {}, t('free', bytes(d.free))), el('span', { class: 'meter' }, meter));
+    return el('button', { class: `drive${selected === d.drive.toUpperCase() ? ' on' : ''}${small ? ' small' : ''}`, type: 'button', title: folderFor(d.drive), disabled: small, onclick: () => onPick(d) },
+      el('b', {}, d.drive, small ? el('em', {}, ` · ${t('tooSmall')}`) : null), el('small', {}, t('free', bytes(d.free))), el('span', { class: 'meter' }, meter));
   }));
 }
+
+// When the chosen folder is too small: a drive that fits, or how much to free on the biggest drive.
+function shortText(req, drive, free) {
+  if (drives.some((d) => d.free >= req)) return t('noRoom', bytes(req - MIN_FREE), drive, bytes(free));
+  const big = drives.reduce((a, d) => (!a || d.free > a.free ? d : a), null);
+  return t('noDriveFits', bytes(req - MIN_FREE), bytes(big ? req - big.free : req), big ? big.drive : drive);
+}
+const validDir = (p) => /^[A-Za-z]:\\/.test(p || '') || /^\\\\[^\\]+\\[^\\]+/.test(p || '');
 
 /* ---------- ask ---------- */
 
@@ -108,18 +119,19 @@ function renderAsk() {
   $('meta').textContent = [p.size ? t('size', bytes(p.size)) : t('sizeUnknown'), host].filter(Boolean).join(' · ');
   driveButtons($('drives'), (d) => { $('folder').value = folderFor(d.drive); renderAsk(); }, drive, req);
   const note = $('space');
-  let ok = Boolean(folder) && /^[A-Za-z]:\\/.test(folder);
+  const valid = validDir(folder);
+  let ok = valid;
   if (!ok) { note.className = 'note err'; note.textContent = t('pickFolder'); }
   else if (req && free !== null && free < req) {
     ok = false;
     note.className = 'note err';
-    note.textContent = drives.some((d) => d.free >= req) ? t('noRoom', bytes(req - MIN_FREE), drive, bytes(free)) : t('noDriveFits', bytes(req - MIN_FREE));
+    note.textContent = shortText(req, drive, free);
   } else if (req && free !== null) { note.className = 'note ok'; note.textContent = t('fits', drive, bytes(free - (req - MIN_FREE))); }
   else { note.className = 'note'; note.textContent = ''; }
   const file = p.kind === 'file';
   $('buttons').replaceChildren(...[
     button(t('cancel'), () => window.kdw.answer({ cancel: true })),
-    file ? button(t('later'), () => answer(true), 'btn', !ok) : null,
+    file ? button(t('later'), () => answer(true), 'btn', !valid) : null,
     button(t('start'), () => answer(false), 'btn primary', !ok),
   ].filter(Boolean));
 }
@@ -159,20 +171,30 @@ function renderProgress() {
   $('done').textContent = total ? t('of', bytes(total * pct / 100), bytes(total)) : `${Math.floor(pct)}%`;
   $('speed').textContent = j.status === 'running' && j.speed ? `${bytes(j.speed)}/s` : '—';
   $('eta').textContent = j.status === 'running' ? time(j.eta) : '—';
-  $('where').textContent = j.status === 'done' && j.file ? t('savedIn', j.file) : j.out ? t('savingIn', j.out) : '';
+  const stopped = j.kind === 'file' && (j.status === 'error' || j.status === 'paused');
+  if (!stopped) target = '';
+  const dir = target || j.out || '';
+  $('where').textContent = j.status === 'done' && j.file ? t('savedIn', j.file) : target ? t('chosen', target) : j.out ? t('savingIn', j.out) : '';
+  // Stopped or paused: the folder can be changed here (picker or a drive), and Try again / Resume uses it.
+  $('change').hidden = !stopped;
   document.title = j.status === 'running' ? `${Math.floor(pct)}% · ${j.title}` : `${stateText(j)} · ${j.title}`;
-  const err = $('error'); const moves = $('moves');
+  const err = $('error'); const pd = $('pdrives'); const note = $('pnote');
   err.hidden = j.status !== 'error';
-  moves.hidden = true;
-  if (j.status === 'error') {
-    err.textContent = j.space ? t('spaceErr', bytes(j.space.need), j.space.drive, bytes(j.space.free)) : (j.error || t('error'));
-    if (j.space && j.drives) {
-      drives = j.drives;
-      const req = j.space.need + MIN_FREE;
-      const fit = drives.filter((d) => d.free >= req && d.drive.toUpperCase() !== String(j.space.drive).toUpperCase());
-      moves.hidden = !fit.length;
-      moves.replaceChildren(...fit.map((d) => button(t('moveTo', d.drive, bytes(d.free)), () => act('move', { dir: folderFor(d.drive) }))));
+  pd.hidden = !stopped;
+  note.hidden = true;
+  if (j.status === 'error') err.textContent = j.space ? t('spaceErr', bytes(j.space.need), j.space.drive, bytes(j.space.free)) : (j.error || t('error'));
+  if (stopped) {
+    if (!drives.length && j.drives) drives = j.drives;
+    const req = j.size ? j.size + MIN_FREE : (j.space ? j.space.need + MIN_FREE : 0);
+    driveButtons(pd, (d) => { target = folderFor(d.drive); renderProgress(); }, driveOf(dir), req);
+    const free = freeOf(dir);
+    if (req && free !== null) {
+      note.hidden = false;
+      if (free < req) { note.className = 'note err'; note.textContent = shortText(req, driveOf(dir), free); }
+      else { note.className = 'note ok'; note.textContent = t('fits', driveOf(dir), bytes(free - (req - MIN_FREE))); }
     }
+    // The space on each drive is read again every few seconds, so space freed meanwhile shows up.
+    if (Date.now() - diskAt > 5000) { diskAt = Date.now(); window.kdw.disk().then((d) => { if (d && d.length) { drives = d; } }); }
   }
   const file = j.kind === 'file';
   const b = [];
@@ -182,16 +204,24 @@ function renderProgress() {
     b.push(button(t('hide'), () => window.kdw.close(), 'btn primary'));
   } else if (j.status === 'paused') {
     b.push(button(t('cancel'), () => { if (confirm(t('confirmCancel'))) act('cancel'); }));
-    b.push(button(t('resume'), () => act('resume'), 'btn primary'));
+    b.push(button(t('resume'), go, 'btn primary'));
   } else if (j.status === 'error') {
     b.push(button(t('close'), () => window.kdw.close()));
-    if (file && !(j.space && !moves.hidden)) b.push(button(t('retry'), () => act('resume'), 'btn primary'));
+    if (file) b.push(button(t('retry'), go, 'btn primary'));
   } else if (j.status === 'done') {
     b.push(button(t('openFolder'), () => window.kdw.showFile(j.file, j.out)));
     if (j.file) b.push(button(t('open'), () => window.kdw.openFile(j.file)));
     b.push(button(t('close'), () => window.kdw.close(), 'btn primary'));
   } else b.push(button(t('close'), () => window.kdw.close()));
   $('buttons').replaceChildren(...b);
+}
+
+// Try again / Resume: in the newly chosen folder when one was picked here, else where it was.
+async function go() {
+  const dir = target;
+  target = '';
+  if (dir && dir.toLowerCase() !== String(job && job.out || '').toLowerCase()) await act('move', { dir });
+  else await act('resume');
 }
 
 async function act(action, body) {
@@ -242,6 +272,7 @@ function show() {
   }
   applyLang();
   show();
+  $('change').addEventListener('click', async () => { const d = await window.kdw.browse(target || (job && job.out) || ''); if (d) { target = d; renderProgress(); } });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { if (mode === 'ask') window.kdw.answer({ cancel: true }); else window.kdw.close(); }
     if (e.key === 'Enter' && mode === 'ask' && document.activeElement !== $('browse')) { const s = [...$('buttons').querySelectorAll('.primary')].pop(); if (s && !s.disabled) s.click(); }

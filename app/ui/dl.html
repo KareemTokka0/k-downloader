@@ -43,9 +43,13 @@
     <div><span class="muted" data-t="speed"></span> <b id="speed"></b></div>
     <div><span class="muted" data-t="left"></span> <b id="eta"></b></div>
   </div>
-  <div id="where" class="muted path"></div>
   <div id="error" class="note err" hidden></div>
-  <div id="moves" class="drives" hidden></div>
+  <div class="row where-row">
+    <div id="where" class="muted path grow"></div>
+    <button id="change" class="btn" type="button" data-t="browse" hidden></button>
+  </div>
+  <div id="pdrives" class="drives" hidden></div>
+  <div id="pnote" class="note" hidden></div>
 </section>
 
 <footer class="actions">

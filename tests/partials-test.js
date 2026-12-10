@@ -125,6 +125,15 @@ const tree = (d) => { const out = []; const walk = (p) => { for (const n of fs.r
       return `${j.space.drive} needs ${(j.space.need / 1024 ** 4).toFixed(0)} TB`;
     });
 
+    await t('the same file caught again (new signed link) is the same job, not a second entry', async () => {
+      const before = (await req('GET', '/jobs', null, auth)).data.jobs.filter((x) => x.title === 'huge2').length;
+      const r = await req('POST', '/download', { url: 'http://127.0.0.2:18093/huge.bin?token=fresh', title: 'huge2', option: { kind: 'file', name: 'huge2.bin' }, ask: true }, auth);
+      const after = (await req('GET', '/jobs', null, auth)).data.jobs.filter((x) => x.title === 'huge2').length;
+      assert(before === 1 && after === 1, `entries before ${before}, after ${after}`);
+      assert(r.data.status === 'error', 'returned ' + r.data.status);
+      return 'one entry';
+    });
+
     await t('pause keeps the parts and resume continues from them', async () => {
       const r = await req('POST', '/download', { url: 'http://127.0.0.2:18093/slowr.bin', title: 'slowr', option: { kind: 'file', name: 'slowr.bin' } }, auth);
       await sleep(3500);

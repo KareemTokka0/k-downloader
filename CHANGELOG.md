@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.14.6 (2026-12-10)
+- **A copied download link is offered again.** With Electron 45 the clipboard text arrives a moment later, and the
+  clipboard watcher never saw it, so no popup appeared. It now waits for the text.
+
 ## 3.14.5 (2026-12-10)
 - **Named queues, like IDM.** The download window has **Start now** and **Add to queue** with a list of queues and
   **+ New queue…** to make one right there. Every queue has its own name, how many at once, order, start / stop and

@@ -6,9 +6,8 @@ const path = require('path');
 const { classify, createClipWatch } = require(path.join(__dirname, '..', 'app', 'clipwatch.js'));
 
 let failed = 0;
-const check = (name, fn) => {
-  try { fn(); console.log(`PASS ${name}`); } catch (e) { failed += 1; console.log(`FAIL ${name}: ${e.message}`); }
-};
+const tests = [];
+const check = (name, fn) => tests.push([name, fn]);
 const kind = (t) => (classify(t) || {}).kind || null;
 
 check('direct files are offered', () => {
@@ -39,7 +38,7 @@ check('ordinary text and other links are ignored', () => {
 
 // The watcher with a fake clipboard and windows: each link is offered once, the app's own copies never are, and the
 // switch in Settings stops it.
-check('one popup per link, none for the app\'s own copies, none when switched off', () => {
+check('one popup per link, none for the app\'s own copies, none when switched off', async () => {
   let text = 'https://example.com/before.zip';
   const shown = [];
   class FakeWin {
@@ -53,31 +52,33 @@ check('one popup per link, none for the app\'s own copies, none when switched of
   global.setInterval = (fn) => { timers.push(fn); return 1; };
   const downloads = [];
   const w = createClipWatch({
-    clipboard: { readText: () => text }, BrowserWindow: FakeWin,
+    // Electron 45 answers readText with a promise.
+    clipboard: { readText: () => Promise.resolve(text) }, BrowserWindow: FakeWin,
     screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }) },
     getSettings: () => settings, getLang: () => 'ar', onDownload: (i) => downloads.push(i),
   });
   try {
-    w.start();
-    const tick = () => timers[0]();
-    tick();
+    const flush = () => new Promise((r) => setImmediate(r));
+    w.start(); await flush();
+    const tick = async () => { timers[0](); await flush(); };
+    await tick();
     assert.strictEqual(shown.length, 0, 'what was on the clipboard at start is not offered');
-    text = 'https://example.com/new.rar'; tick(); tick();
+    text = 'https://example.com/new.rar'; await tick(); await tick();
     assert.strictEqual(shown.length, 1, 'a new link opens one popup');
     assert.deepStrictEqual(w.init(shown[0].webContents), { url: 'https://example.com/new.rar', kind: 'file', name: 'new.rar', lang: 'ar' });
     w.answer(shown[0].webContents, true);
     assert.strictEqual(downloads.length, 1);
     assert.ok(shown[0].isDestroyed(), 'answering closes the popup');
-    text = 'just words'; tick();
-    text = 'https://example.com/new.rar'; tick();
+    text = 'just words'; await tick();
+    text = 'https://example.com/new.rar'; await tick();
     assert.strictEqual(shown.length, 1, 'the same link copied again is not offered again');
-    w.ignore('https://example.com/mine.zip'); text = 'https://example.com/mine.zip'; tick();
+    w.ignore('https://example.com/mine.zip'); text = 'https://example.com/mine.zip'; await tick();
     assert.strictEqual(shown.length, 1, 'a link the app copied is not offered');
     settings.clipWatch = false;
-    text = 'https://example.com/off.zip'; tick();
+    text = 'https://example.com/off.zip'; await tick();
     assert.strictEqual(shown.length, 1, 'switched off: no popup');
     settings.clipWatch = true;
-    text = 'https://youtu.be/abcdefghijk'; tick();
+    text = 'https://youtu.be/abcdefghijk'; await tick();
     assert.strictEqual(shown.length, 2);
     w.answer({ id: 'stranger' }, true);
     assert.strictEqual(downloads.length, 1, 'an answer from another window is ignored');
@@ -88,5 +89,10 @@ check('one popup per link, none for the app\'s own copies, none when switched of
   }
 });
 
-console.log(failed ? `\n${failed} failed` : '\nall passed');
-process.exit(failed ? 1 : 0);
+(async () => {
+  for (const [name, fn] of tests) {
+    try { await fn(); console.log(`PASS ${name}`); } catch (e) { failed += 1; console.log(`FAIL ${name}: ${e.message}`); }
+  }
+  console.log(failed ? `\n${failed} failed` : '\nall passed');
+  process.exit(failed ? 1 : 0);
+})();

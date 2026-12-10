@@ -91,7 +91,9 @@ function createClipWatch({ clipboard, BrowserWindow, screen, getSettings, getLan
     seen.add(url);
     if (seen.size > 300) seen.delete(seen.values().next().value);
   };
-  const read = () => { try { return clipboard.readText(); } catch { return ''; } };
+  // Electron 45 gives the clipboard text as a promise (older versions: a string); both are read the same way.
+  const read = async () => { try { const t = await clipboard.readText(); return typeof t === 'string' ? t : ''; } catch { return ''; } };
+  let busy = false;
 
   function close() {
     if (popup && !popup.win.isDestroyed()) popup.win.destroy();
@@ -118,8 +120,11 @@ function createClipWatch({ clipboard, BrowserWindow, screen, getSettings, getLan
     popup = { win, item };
   }
 
-  function tick() {
-    const text = read();
+  async function tick() {
+    if (busy) return;
+    busy = true;
+    let text;
+    try { text = await read(); } finally { busy = false; }
     if (text === last) return;
     last = text;
     if (getSettings().clipWatch === false) return;
@@ -135,10 +140,9 @@ function createClipWatch({ clipboard, BrowserWindow, screen, getSettings, getLan
     start() {
       if (timer) return;
       // Whatever is on the clipboard when the app starts was copied before: not a new link.
-      last = read();
-      const first = classify(last);
-      if (first) remember(first.url);
-      timer = setInterval(tick, 1000);
+      timer = setInterval(() => { tick().catch(() => {}); }, 1000);
+      busy = true;
+      read().then((t) => { last = t; const first = classify(t); if (first) remember(first.url); }).finally(() => { busy = false; });
     },
     stop() { if (timer) clearInterval(timer); timer = null; close(); },
     // Text the app itself puts on the clipboard (Copy buttons) is never offered back.

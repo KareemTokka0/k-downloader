@@ -1,6 +1,22 @@
 # Changelog
 
-## 3.13.2 (2026-12-10)
+## 3.14.0 (2026-12-10)
+- **Updates install silently and come back.** Windows' Defender rule against unknown programs blocked the old
+  version's uninstaller, which electron-builder copies to %TEMP% and runs on every update: the update stopped with
+  exit code 2 and the app was gone. The installer now removes the old program files itself (no program runs from
+  %TEMP%), and the app starts the installer directly from its updates folder, so no console window appears.
+- After an update the app comes back the way it was: hidden in the tray if it was hidden. A notice says
+  "Updating K Downloader" before it closes and "K Downloader updated" when it is back; if Windows refuses to
+  start the installer the app stays open and says why.
+- **Updates download only what changed** (about 1 MB instead of 280 MB) from GitHub, using the installer's
+  blockmap and the installer of the installed version, checked against latest.json's SHA-256 like before. The
+  first update after 3.14.0 is still a whole download. Releases publish the blockmap, and latest.json names it.
+- An update keeps the startup task and the browser-extension choice (the old uninstaller deleted the task and the
+  installer ticked Chrome again).
+- No Desktop shortcut any more (Windows' protected-folders setting blocks it); the Start menu one stays.
+- The sign-in task's safety-net start every 10 minutes no longer opens the window when the app is already running.
+- Build: the copy into dist\review and the extension zip are written by Node (Controlled Folder Access blocked cmd and
+  PowerShell there). New test: tests\update-test.js.
 - Settings: the update-source box and nine other spots lost their look (white box, unreadable text) because the
   page's security policy ignores inline styles. All styles moved to app.css; the build now fails if one returns.
 - App updates: the update downloads with progress ("Downloading 120 / 268 MB") instead of a long "Checking...",

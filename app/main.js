@@ -2,7 +2,7 @@
 // K Downloader desktop app: a tray icon, a window, and the helper running as a child process.
 // The renderer never touches the network itself; every helper call goes through here with the pairing code.
 
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage, clipboard } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage, clipboard, Notification } = require('electron');
 const { spawn, execFile } = require('child_process');
 const http = require('http');
 const fs = require('fs');
@@ -14,7 +14,8 @@ const createUpdater = require('./updater.js');
 
 const PORT = 17653;
 const DEV = process.argv.includes('--dev');
-const START_HIDDEN = process.argv.includes('--hidden');
+// Hidden: started by the sign-in task, or started again by an update that began while the app was in the tray.
+let START_HIDDEN = process.argv.includes('--hidden');
 const RESOURCES = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, 'payload');
 const BIN = path.join(RESOURCES, 'bin');
 const HELPER = path.join(RESOURCES, 'helper', 'server.js');
@@ -330,7 +331,7 @@ function createTray() {
     { label: 'Open downloads folder', click: () => { fs.mkdirSync(settings.out, { recursive: true }); shell.openPath(settings.out); } },
     { type: 'separator' },
     { label: 'Start with Windows', type: 'checkbox', checked: Boolean(settings.startWithWindows), click: (item) => { saveSettings({ startWithWindows: item.checked }); applyAutostart(); } },
-    ...(updater && updater.state().ready ? [{ label: `Install update ${updater.state().available.version}`, click: () => { quitting = true; updater.install(); app.quit(); } }] : []),
+    ...(updater && updater.state().ready ? [{ label: `Install update ${updater.state().available.version}`, click: () => installUpdate() }] : []),
     { type: 'separator' },
     { label: 'Quit', click: () => { logLine('quit from tray menu'); quitting = true; app.quit(); } },
   ]);
@@ -413,12 +414,41 @@ ipcMain.handle('kd:update', async (e, action, value) => {
   if (action === 'setSource') { saveSettings({ updateSource: String(value || '').trim() }); await updater.check(); }
   if (action === 'autoInstall') saveSettings({ autoInstall: Boolean(value) });
   if (action === 'check') await updater.check();
-  if (action === 'install' && updater.install()) { quitting = true; app.quit(); }
+  if (action === 'install') await installUpdate();
   return { ...updater.state(), autoInstall: settings.autoInstall };
 });
 ipcMain.handle('kd:browser', (e, action, arg) => (browser ? browser.command(action, arg) : null));
 ipcMain.handle('kd:browserShow', (e, on) => { if (browser) browser.show(Boolean(on)); });
 ipcMain.handle('kd:browserBounds', (e, b) => { if (browser && b) browser.setBounds(b); });
+
+/* ---------- updates ---------- */
+
+function notify(title, body) {
+  try { if (Notification.isSupported()) new Notification({ title, body, icon: ICON, silent: true }).show(); } catch { /* no notifications */ }
+}
+
+// Says so, starts the installer, and quits so it can replace the files; the installer starts the app again, hidden
+// when it was hidden. When Windows refuses to start the installer the app stays and the Settings page says why.
+let installing = false;
+async function installUpdate({ hidden } = {}) {
+  const st = updater && updater.state();
+  if (installing || !st || !st.ready) return false;
+  installing = true;
+  const version = st.available && st.available.version;
+  const wasHidden = hidden !== undefined ? hidden : !(win && !win.isDestroyed() && win.isVisible());
+  logLine(`installing update ${version}${wasHidden ? ' (hidden)' : ''}`);
+  notify('Updating K Downloader', `Installing version ${version}. K Downloader will be back in a few seconds.`);
+  await new Promise((r) => setTimeout(r, 1200));
+  const started = await updater.install({ hidden: wasHidden });
+  if (!started) {
+    installing = false;
+    notify('K Downloader did not update', `Version ${version} could not start its installer. Open Settings for details.`);
+    return false;
+  }
+  quitting = true;
+  app.quit();
+  return true;
+}
 
 /* ---------- lifecycle ---------- */
 
@@ -442,7 +472,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', () => logLine('quit'));
   app.on('render-process-gone', (e, wc, d) => logLine(`renderer gone: ${d.reason}`));
   app.on('child-process-gone', (e, d) => logLine(`child gone: ${d.type} ${d.reason}`));
-  app.on('second-instance', () => showWindow());
+  // The sign-in task starts a hidden copy every 10 minutes as a safety net: that one must not open the window.
+  app.on('second-instance', (e, argv) => { if (!argv.includes('--hidden')) showWindow(); });
   app.whenReady().then(async () => {
     app.setAppUserModelId('com.kareemwaheed.kdownloader');
     fs.mkdirSync(DATA, { recursive: true });
@@ -452,13 +483,21 @@ if (!app.requestSingleInstanceLock()) {
     await stopForeignHelpers();
     if (!(await health())) startHelper();
     watchHelper();
-    updater = createUpdater({ getSource: () => settings.updateSource, dataDir: DATA, onChange: (st) => { if (win && !win.isDestroyed()) win.webContents.send('kd:update', { ...st, autoInstall: settings.autoInstall }); if (tray) createTrayMenu(); } });
+    updater = createUpdater({ getSource: () => settings.updateSource, dataDir: DATA, log: logLine, onChange: (st) => { if (win && !win.isDestroyed()) win.webContents.send('kd:update', { ...st, autoInstall: settings.autoInstall }); if (tray) createTrayMenu(); } });
+    const updated = updater.updated();
+    if (updated) {
+      logLine(`updated ${updated.from} -> ${updated.version}${updated.hidden ? ' (hidden)' : ''}`);
+      if (updated.hidden) START_HIDDEN = true;
+      notify('K Downloader updated', `Version ${updated.version} is ready.`);
+    } else if (updater.state().failed) {
+      notify('K Downloader did not update', `Version ${updater.state().failed} did not install. Open K Downloader, Settings, to try again.`);
+    }
     createTray();
     createWindow();
     // At sign-in the app is hidden, so an installer already checked and waiting can run before anyone notices.
     if (START_HIDDEN && settings.autoInstall) {
       await updater.check();
-      if (updater.state().ready) { logLine(`quit to install update ${updater.state().available && updater.state().available.version}`); quitting = true; updater.install(); app.quit(); return; }
+      if (updater.state().ready && (await installUpdate({ hidden: true }))) return;
     }
     updater.schedule();
   });

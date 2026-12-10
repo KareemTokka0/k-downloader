@@ -23,7 +23,7 @@ const ok = (name, pass, detail = '') => { if (!pass) fails += 1; console.log(`${
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function syntax() {
-  const files = ['helper/server.js', 'helper/mcp.js', 'helper/images.js', 'helper/videos.js', 'helper/translate.js', 'helper/make-content.js', 'app/main.js', 'app/browser.js', 'app/scraper.js', 'app/updater.js', 'app/own-processes.js', 'app/preload.js', 'app/ui/app.js', 'app/latest.js', 'app/extid.js', 'kareem-downloader.user.js', 'extension/background.js', 'extension/popup.js'];
+  const files = ['helper/server.js', 'helper/mcp.js', 'helper/images.js', 'helper/videos.js', 'helper/translate.js', 'helper/make-content.js', 'app/main.js', 'app/browser.js', 'app/scraper.js', 'app/updater.js', 'app/differential.js', 'tools/copy-out.js', 'app/own-processes.js', 'app/preload.js', 'app/ui/app.js', 'app/latest.js', 'app/extid.js', 'kareem-downloader.user.js', 'extension/background.js', 'extension/popup.js'];
   for (const f of files) {
     const p = path.join(ROOT, f);
     if (!fs.existsSync(p)) { ok(`syntax ${f}`, false, 'missing'); continue; }

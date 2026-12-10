@@ -15,6 +15,7 @@ if not "%KD_SKIP_TESTS%"=="1" (
   echo Running preflight tests...
   "%NODE%" "%ROOT%\tests\preflight.js" || goto :fail
   "%NODE%" "%ROOT%\tests\partials-test.js" || goto :fail
+  "%NODE%" "%ROOT%\tests\update-test.js" || goto :fail
 )
 if not exist "%BUILD%" mkdir "%BUILD%"
 robocopy "%SRC%." "%BUILD%" /MIR /XD node_modules dist payload /XF build.cmd /NFL /NDL /NJH /NJS >nul
@@ -32,14 +33,15 @@ if not exist node_modules\electron (
   call npm.cmd install --no-audit --no-fund || goto :fail
 )
 if exist "%BUILD%\dist\K Downloader Setup*.exe" del /q "%BUILD%\dist\K Downloader Setup*.exe"
+if exist "%BUILD%\dist\K Downloader Setup*.blockmap" del /q "%BUILD%\dist\K Downloader Setup*.blockmap"
 echo Packaging...
 rem The extension's Web Store id (extension\store-id.txt) turns the installer's browser checkboxes on.
 set "KD_EXT_ID="
 if exist "%ROOT%\extension\store-id.txt" set /p KD_EXT_ID=<"%ROOT%\extension\store-id.txt"
 "%NODE%" "%SRC%extid.js" "%SRC%installer.nsh" "%BUILD%\installer.nsh" "%KD_EXT_ID%" || goto :fail
-rem Store package: the extension folder as a zip, ready to upload.
-if not exist "%ROOT%\extension-store" mkdir "%ROOT%\extension-store"
-powershell -NoProfile -Command "Compress-Archive -Path '%ROOT%\extension\*' -DestinationPath '%ROOT%\extension-store\k-downloader-extension.zip' -Force" >nul
+rem Store package: the extension folder as a zip, ready to upload. Written by Node: Controlled Folder Access does not
+rem let PowerShell write into this folder.
+"%NODE%" "%ROOT%\tools\copy-out.js" zip "%ROOT%\extension" "%ROOT%\extension-store\k-downloader-extension.zip" || goto :fail
 rem Code signing happens only when a certificate is configured (see SIGNING.md).
 set "SIGNARGS="
 if defined KD_SIGN_SUBJECT set "SIGNARGS=--config.win.signtoolOptions.certificateSubjectName=%KD_SIGN_SUBJECT% --config.win.signtoolOptions.rfc3161TimeStampServer=http://timestamp.digicert.com"
@@ -49,8 +51,9 @@ rem --publish never: on a tagged commit electron-builder would otherwise try to 
 call npx.cmd electron-builder --win --publish never %SIGNARGS% || goto :fail
 rem A new build waits in dist\review until Karim has reviewed it; app\release.cmd then moves it into dist and
 rem writes latest.json, which is the moment every installed copy learns about it.
-if not exist "%ROOT%\dist\review" mkdir "%ROOT%\dist\review"
-copy /Y "%BUILD%\dist\K Downloader Setup*.exe" "%ROOT%\dist\review\" >nul
+rem The blockmap goes with it: installed copies use it to download only the parts that changed. Copied by Node, which
+rem Controlled Folder Access allows to write here (cmd's copy is blocked).
+"%NODE%" "%ROOT%\tools\copy-out.js" copy "%BUILD%\dist" "K Downloader Setup *.exe*" "%ROOT%\dist\review" || goto :fail
 echo.
 echo Built for review: "%ROOT%\dist\review"
 dir /b "%ROOT%\dist\review"

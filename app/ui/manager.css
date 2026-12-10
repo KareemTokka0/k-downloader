@@ -69,3 +69,5 @@ td.folder { direction: ltr; text-align: start; color: var(--muted); }
 .row.end { justify-content: flex-end; }
 body.ar { direction: rtl; }
 .num.wide { width: 100%; }
+.side .addq { color: var(--green, #4ade80); }
+.side button.drop { outline: 2px dashed #4ade80; }

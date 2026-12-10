@@ -191,6 +191,45 @@ const killAria = () => new Promise((r) => { const k = spawn('taskkill', ['/F', '
     return 'ok';
   });
 
+  await t('named queues: own items wait, run with their own "at once", move between, rename, delete', async () => {
+    await req('POST', '/queue/config', { maxParallel: 3 }, auth);
+    const A = (await req('POST', '/queues', { name: 'Night', maxParallel: 1 }, auth)).data.created;
+    const B = (await req('POST', '/queues', { name: 'Work', maxParallel: 2 }, auth)).data.created;
+    assert(A && B, 'queues not created');
+    const a = []; const b = [];
+    for (let i = 0; i < 3; i++) a.push((await add(`${S}/trickle/qa${i}.bin`, `qa${i}.bin`, { queue: A })).id);
+    for (let i = 0; i < 3; i++) b.push((await add(`${S}/trickle/qb${i}.bin`, `qb${i}.bin`, { queue: B })).id);
+    await sleep(1500);
+    const idle = await Promise.all([...a, ...b].map(job));
+    assert(idle.every((x) => x.status === 'queued' && x.later), 'J2 started before its queue: ' + idle.map((x) => x.status).join(','));
+    await req('POST', '/queue/start', { queue: A }, auth);
+    await req('POST', '/queue/start', { queue: B }, auth);
+    await sleep(2500);
+    const runA = (await Promise.all(a.map(job))).filter((x) => x.status === 'running').length;
+    const runB = (await Promise.all(b.map(job))).filter((x) => x.status === 'running').length;
+    assert(runA === 1 && runB === 2, `J3 each queue its own at-once: A ${runA}/1, B ${runB}/2`);
+    // J4: the last waiting item of A goes to B (B's at-once still 2, so it waits there)
+    const mv = await req('POST', `/jobs/${a[2]}/queue`, { queue: B }, auth);
+    const moved = await job(a[2]);
+    assert(mv.status === 200 && moved.queue === B, 'J4 move failed: ' + mv.status + ' ' + moved.queue);
+    // J5: rename and delete; deleting moves its items to the main queue
+    const rn = (await req('POST', `/queues/${A}`, { name: 'Night 2' }, auth)).data.queues.find((q) => q.id === A);
+    assert(rn && rn.name === 'Night 2', 'J5 rename');
+    await req('POST', '/queue/stop', { queue: B }, auth);
+    const del = (await req('POST', `/queues/${B}/delete`, {}, auth)).data;
+    assert(!del.queues.some((q) => q.id === B) && (await job(b[2])).queue === 'main', 'J5 delete did not move items to main');
+    // J6: A survives a restart, with its item still in it
+    helper.kill(); await killAria(); await sleep(1500);
+    await startHelper();
+    const qs = (await req('GET', '/queue', null, auth)).data.queues;
+    const back = qs.find((q) => q.id === A);
+    const kept = (await req('GET', '/jobs', null, auth)).data.jobs.filter((x) => x.queue === A);
+    assert(back && back.name === 'Night 2' && back.maxParallel === 1 && kept.length >= 1, 'J6 queue not restored: ' + JSON.stringify(back) + ' items ' + kept.length);
+    for (const x of (await req('GET', '/jobs', null, auth)).data.jobs) await req('POST', `/jobs/${x.id}/cancel`, {}, auth);
+    await req('POST', `/queues/${A}/delete`, {}, auth);
+    return `A ran ${runA}/1, B ran ${runB}/2; moved, renamed, deleted; "${back.name}" came back with ${kept.length} item(s)`;
+  });
+
   await t('killed mid-download: the queue comes back in order and continues from its parts', async () => {
     await req('POST', '/queue/config', { maxParallel: 1 }, auth);
     const k = await add(`${S}/trickle/kill.bin`, 'kill.bin');

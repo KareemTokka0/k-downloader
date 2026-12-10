@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.14.5 (2026-12-10)
+- **Named queues, like IDM.** The download window has **Start now** and **Add to queue** with a list of queues and
+  **+ New queue…** to make one right there. Every queue has its own name, how many at once, order, start / stop and
+  scheduler (start time, and nothing / sleep / shut down when it is done). The main queue is always there.
+- Downloads manager: the queues are in the sidebar; drag a download onto a queue to move it, right-click a queue to
+  start / stop, rename or delete it (its downloads go to the main queue). "Move to: …" in a download's menu.
+- Queues, their items and schedules survive a restart.
+- **The Save-as window waits for you.** It no longer gives up after 10 minutes and starts the download in the usual
+  folder by itself; if K Downloader closes before you answer, the download waits, paused, in the list.
+
 ## 3.14.4 (2026-12-10)
 - The download window's buttons (Cancel / Download later / Start download) always show: with the same-name
   notice and the space notes the middle of the window scrolls instead of pushing them out. The window is a little taller.

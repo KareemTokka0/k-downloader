@@ -54,3 +54,6 @@ select.field { padding: 4px 8px; }
 .small-gap { gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 /* The footer (Cancel / Later / Start) always shows: a long middle part (same-name notice, space notes) scrolls. */
 #ask, #progress { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+#buttons { flex-wrap: wrap; justify-content: flex-end; }
+#qsel { width: auto; max-width: 170px; }
+#qname { width: 150px; }

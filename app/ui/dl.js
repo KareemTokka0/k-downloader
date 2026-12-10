@@ -5,7 +5,7 @@ const T = {
   en: {
     other: 'عربي', fileName: 'File name', saveIn: 'Save in', browse: 'Change folder...', tooSmall: 'too small', chosen: (p) => `Will save in ${p}`, recent: 'Recent folders', drives: 'Drives',
     status: 'Status', downloaded: 'Downloaded', speed: 'Speed', left: 'Time left',
-    start: 'Start download', later: 'Download later', cancel: 'Cancel', pause: 'Pause', resume: 'Resume', retry: 'Try again',
+    start: 'Start now', later: 'Add to queue', mainQueue: 'Main queue', newQueue: '+ New queue…', queueName: 'New queue name', queueTitle: 'Which queue', cancel: 'Cancel', pause: 'Pause', resume: 'Resume', retry: 'Try again',
     open: 'Open file', openFolder: 'Open folder', close: 'Close', hide: 'Hide',
     size: (s) => `Size: ${s}`, sizeUnknown: 'Size not known yet (checked again before writing)', free: (s) => `${s} free`,
     fits: (d, f) => `Fits: ${f} stays free on ${d} after this download.`,
@@ -22,7 +22,7 @@ const T = {
   ar: {
     other: 'English', fileName: 'اسم الملف', saveIn: 'يتحفظ في', browse: 'غيّر الفولدر...', tooSmall: 'مش كفاية', chosen: (p) => `هيتحفظ في ${p}`, recent: 'فولدرات استخدمتها', drives: 'الأقراص',
     status: 'الحالة', downloaded: 'اتنزّل', speed: 'السرعة', left: 'الوقت الباقي',
-    start: 'ابدأ التحميل', later: 'حمّل بعدين', cancel: 'إلغاء', pause: 'إيقاف مؤقت', resume: 'كمّل', retry: 'جرّب تاني',
+    start: 'حمّل دلوقتي', later: 'حطه في طابور', mainQueue: 'الطابور الرئيسي', newQueue: '+ طابور جديد…', queueName: 'اسم الطابور الجديد', queueTitle: 'أنهي طابور', cancel: 'إلغاء', pause: 'إيقاف مؤقت', resume: 'كمّل', retry: 'جرّب تاني',
     open: 'افتح الملف', openFolder: 'افتح الفولدر', close: 'إغلاق', hide: 'إخفاء',
     size: (s) => `الحجم: ${s}`, sizeUnknown: 'الحجم لسه مش معروف (هيتشيك تاني قبل الكتابة)', free: (s) => `${s} فاضي`,
     fits: (d, f) => `المساحة كفاية: هيفضل ${f} فاضي على ${d} بعد التحميل.`,
@@ -137,15 +137,42 @@ function renderAsk() {
   checkDup();
   $('buttons').replaceChildren(...[
     button(t('cancel'), () => window.kdw.answer({ cancel: true })),
-    file ? button(t('later'), () => answer(true), 'btn', !valid) : null,
+    ...(file ? queuePicker(valid) : []),
+    file ? Object.assign(button(t('later'), () => answer(true), 'btn', !valid), { id: 'qadd' }) : null,
     button(t('start'), () => answer(false), 'btn primary', !ok),
   ].filter(Boolean));
+  updateQueueButton();
+}
+
+// "Add to queue": which queue (the main one, another, or a new one named right here).
+let queuePick = 'main';
+let newQueueName = '';
+function queuePicker(valid) {
+  const qs = (ctx.params.queues && ctx.params.queues.length ? ctx.params.queues : [{ id: 'main', main: true, name: '' }]);
+  const sel = document.createElement('select');
+  sel.id = 'qsel'; sel.className = 'field'; sel.title = t('queueTitle'); sel.disabled = !valid;
+  for (const q of qs) { const o = document.createElement('option'); o.value = q.id; o.textContent = q.main && !q.name ? t('mainQueue') : q.name; sel.append(o); }
+  const n = document.createElement('option'); n.value = '+new'; n.textContent = t('newQueue'); sel.append(n);
+  sel.value = [...sel.options].some((o) => o.value === queuePick) ? queuePick : 'main';
+  const input = document.createElement('input');
+  input.id = 'qname'; input.className = 'field'; input.placeholder = t('queueName'); input.maxLength = 60; input.value = newQueueName; input.hidden = sel.value !== '+new';
+  sel.addEventListener('change', () => { queuePick = sel.value; input.hidden = sel.value !== '+new'; if (!input.hidden) input.focus(); updateQueueButton(); });
+  input.addEventListener('input', () => { newQueueName = input.value; updateQueueButton(); });
+  return [sel, input];
+}
+function updateQueueButton() {
+  const b = document.getElementById('qadd');
+  if (b && queuePick === '+new') b.disabled = !newQueueName.trim();
 }
 
 async function answer(later) {
   const r = { dir: $('folder').value.trim() };
   if (ctx.params.kind === 'file') r.name = $('name').value.trim();
-  if (later) r.later = true;
+  if (later) {
+    r.later = true;
+    if (queuePick === '+new' && newQueueName.trim()) r.newQueue = newQueueName.trim();
+    else if (queuePick !== '+new') r.queue = queuePick;
+  }
   if (overwrite) r.overwrite = true;
   await window.kdw.answer(r);
   if (later) return;

@@ -209,6 +209,21 @@ const tree = (d) => { const out = []; const walk = (p) => { for (const n of fs.r
       assert(j.status === 'done' && fs.existsSync(path.join(OTHER, 'later.bin')), `${j.status} ${j.error}`);
     });
 
+    await t('Save-as: an unanswered window waits; the app closing leaves the download paused, never started', async () => {
+      // Play an app that takes the question but never answers, then goes away.
+      const appLoop = setInterval(() => { req('GET', '/app/commands', null, auth).catch(() => {}); }, 300);
+      await sleep(800);
+      const r = await req('POST', '/download', { url: 'http://127.0.0.2:18093/small.bin?noanswer', title: 'noanswer', option: { kind: 'file', name: 'noanswer.bin' }, ask: true }, auth);
+      await sleep(3000);
+      let j = (await req('GET', `/jobs/${r.data.id}`, null, auth)).data;
+      assert(j.status === 'queued' && j.stage === 'asking', 'should still be asking: ' + j.status + '/' + j.stage);
+      clearInterval(appLoop);
+      for (let i = 0; i < 40; i++) { j = (await req('GET', `/jobs/${r.data.id}`, null, auth)).data; if (j.status !== 'queued') break; await sleep(1000); }
+      assert(j.status === 'paused', 'after the app closed it should be paused, not ' + j.status);
+      assert(!fs.existsSync(path.join(OUT, 'noanswer.bin')), 'it started by itself');
+      await req('POST', `/jobs/${r.data.id}/remove`, {}, auth);
+    });
+
     await t('leftovers of older versions are listed, deletable, and swept when too old', async () => {
       const r = await req('GET', '/unfinished', null, auth);
       await sleep(800); // deletion runs in the background

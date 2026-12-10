@@ -10,7 +10,8 @@ const fs = require('fs');
 const path = require('path');
 const { classify } = require('./clipwatch.js');
 
-const ACTIONS = ['pause', 'resume', 'cancel', 'restart', 'up', 'down', 'limit', 'later', 'remove', 'reveal'];
+const ACTIONS = ['pause', 'resume', 'cancel', 'restart', 'up', 'down', 'limit', 'later', 'remove', 'reveal', 'queue'];
+const QID = /^(main|q[a-z0-9]{6,12})$/;
 
 module.exports = function createManager({ api, getSettings, saveSettings, icon, showDownload, log }) {
   let win = null;
@@ -57,7 +58,16 @@ module.exports = function createManager({ api, getSettings, saveSettings, icon, 
     return api('POST', `/history/${id}/${action}`, {});
   });
   ipcMain.handle('kdm:order', async (e, ids) => (mine(e) && Array.isArray(ids) ? api('POST', '/queue/order', { ids: ids.filter(validId) }) : null));
-  ipcMain.handle('kdm:queue', async (e, cmd) => (mine(e) && ['start', 'stop'].includes(cmd) ? (await api('POST', `/queue/${cmd}`, {})).data : null));
+  ipcMain.handle('kdm:queue', async (e, cmd, queue) => (mine(e) && ['start', 'stop'].includes(cmd) ? (await api('POST', `/queue/${cmd}`, { queue: QID.test(String(queue)) ? queue : 'main' })).data : null));
+  // Named queues: create, change (name, at once, schedule), delete (its items go to the main queue).
+  ipcMain.handle('kdm:queues', async (e, op, id, body) => {
+    if (!mine(e)) return null;
+    if (op === 'create') return (await api('POST', '/queues', { name: String((body && body.name) || '').slice(0, 60), maxParallel: body && body.maxParallel })).data;
+    if (!QID.test(String(id))) return null;
+    if (op === 'update') return (await api('POST', `/queues/${id}`, body && typeof body === 'object' ? body : {})).data;
+    if (op === 'delete') return (await api('POST', `/queues/${id}/delete`, {})).data;
+    return null;
+  });
   ipcMain.handle('kdm:config', async (e, body) => (mine(e) && body && typeof body === 'object' ? (await api('POST', '/queue/config', body)).data : null));
   ipcMain.handle('kdm:schedule', (e, patch) => {
     if (!mine(e) || !patch || typeof patch !== 'object') return schedule();
@@ -143,22 +153,35 @@ module.exports = function createManager({ api, getSettings, saveSettings, icon, 
   }
   let lastFinished = null;
   let shutdownPending = false;
+  // Every queue has its own schedule: start at a time each day; when it is done, nothing, sleep or shut down.
+  const lastFinishedOf = {};
   async function tick() {
-    const s = schedule();
     const now = new Date();
     const today = now.toISOString().slice(0, 10);
     const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    if (s.on && hhmm === s.time && getSettings().scheduleRan !== today) {
-      saveSettings({ scheduleRan: today });
-      const r = await api('POST', '/queue/start', {});
-      if (log) log(`scheduler: queue started at ${hhmm} (${r.data && r.data.waiting} waiting)`);
-    }
     const q = await api('GET', '/queue');
-    if (q.status !== 200 || !q.data) return;
-    const f = Number(q.data.finishedAt) || 0;
-    if (lastFinished === null) { lastFinished = f; return; } // a finish from before the app started is not acted on
-    if (f <= lastFinished) return;
-    lastFinished = f;
+    if (q.status !== 200 || !q.data || !Array.isArray(q.data.queues)) return;
+    // The schedule of 3.14.2 (in the app's settings) becomes the main queue's, once.
+    const old = getSettings().schedule;
+    if (old && old.on && !getSettings().scheduleMoved) { await api('POST', '/queues/main', { schedule: old }); saveSettings({ scheduleMoved: true }); return; }
+    const ran = { ...(getSettings().scheduleRanQ || {}) };
+    for (const queue of q.data.queues) {
+      const s = queue.schedule || {};
+      if (s.on && hhmm === s.time && ran[queue.id] !== today) {
+        ran[queue.id] = today; saveSettings({ scheduleRanQ: ran });
+        const r = await api('POST', '/queue/start', { queue: queue.id });
+        const w = r.data && (r.data.queues || []).find((x) => x.id === queue.id);
+        if (log) log(`scheduler: queue ${queue.id} started at ${hhmm} (${w ? w.waiting : '?'} waiting)`);
+      }
+      const f = Number(queue.finishedAt) || 0;
+      if (lastFinishedOf[queue.id] === undefined) { lastFinishedOf[queue.id] = f; continue; } // a finish from before the app started is not acted on
+      if (f <= lastFinishedOf[queue.id]) continue;
+      lastFinishedOf[queue.id] = f;
+      await whenDone(s, queue);
+    }
+  }
+  async function whenDone(s, queue) {
+    if (log) log(`queue ${queue.id} done`);
     const ar = lang() === 'ar';
     if (s.after === 'sleep') {
       if (log) log('queue done: sleep');

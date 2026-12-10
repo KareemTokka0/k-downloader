@@ -8,6 +8,9 @@ const T = {
     atOnce: 'At once', limit: 'Speed limit', settings: 'Settings', startQueue: '▶ Start queue', stopQueue: '■ Stop queue',
     cats: { all: 'All downloads', video: 'Video', music: 'Music', programs: 'Programs', compressed: 'Compressed', documents: 'Documents', other: 'Other' },
     statusGroup: 'Status', unfinished: 'Unfinished', finished: 'Finished', queue: 'Queue (later)',
+    queuesGroup: 'Queues', mainQueue: 'Main queue', newQueue: '+ New queue', newQueueAsk: 'Name of the new queue:', renameAsk: 'New name for the queue:',
+    startThis: 'Start this queue', stopThis: 'Stop this queue', renameQueue: 'Rename…', deleteQueue: 'Delete queue', confirmDeleteQueue: (n) => `Delete the queue "${n}"? Its downloads move to the main queue.`,
+    moveTo: (n) => `Move to: ${n}`, schedFor: (n) => `Scheduler — ${n}`, dropHere: 'Drop a download here to move it to this queue',
     cols: { name: 'File name', size: 'Size', progress: 'Progress', speed: 'Speed', eta: 'Time left', status: 'Status', folder: 'Folder' },
     st: { running: 'Downloading', queued: 'Waiting', later: 'In queue', asking: 'Choose where to save', paused: 'Paused', error: 'Stopped', done: 'Done', cancelled: 'Cancelled', retry: 'Retrying' },
     empty: 'Nothing here yet. Downloads caught from the browser or copied links show up in this list.',
@@ -32,6 +35,9 @@ const T = {
     atOnce: 'مع بعض', limit: 'حد السرعة', settings: 'الإعدادات', startQueue: '▶ شغّل الطابور', stopQueue: '■ وقّف الطابور',
     cats: { all: 'كل التحميلات', video: 'فيديو', music: 'صوت', programs: 'برامج', compressed: 'مضغوطة', documents: 'مستندات', other: 'تاني' },
     statusGroup: 'الحالة', unfinished: 'ما خلصتش', finished: 'خلصت', queue: 'الطابور (بعدين)',
+    queuesGroup: 'الطوابير', mainQueue: 'الطابور الرئيسي', newQueue: '+ طابور جديد', newQueueAsk: 'اسم الطابور الجديد:', renameAsk: 'الاسم الجديد للطابور:',
+    startThis: 'شغّل الطابور ده', stopThis: 'وقّف الطابور ده', renameQueue: 'غيّر الاسم…', deleteQueue: 'امسح الطابور', confirmDeleteQueue: (n) => `تمسح طابور "${n}"؟ تحميلاته هتتنقل للطابور الرئيسي.`,
+    moveTo: (n) => `انقله لـ: ${n}`, schedFor: (n) => `الجدولة — ${n}`, dropHere: 'اسحب تحميل هنا عشان تنقله للطابور ده',
     cols: { name: 'اسم الملف', size: 'الحجم', progress: 'التقدّم', speed: 'السرعة', eta: 'الوقت الباقي', status: 'الحالة', folder: 'الفولدر' },
     st: { running: 'بيحمّل', queued: 'مستني', later: 'في الطابور', asking: 'اختار فين تحفظ', paused: 'متوقف مؤقتًا', error: 'وقف', done: 'خلص', cancelled: 'اتلغى', retry: 'بيحاول تاني' },
     empty: 'لسه مفيش حاجة. التحميلات اللي بتتمسك من المتصفح أو الروابط اللي بتتنسخ بتظهر هنا.',
@@ -70,6 +76,11 @@ let L = 'en';
 let rows = [];
 let queue = {};
 let filter = 'all';
+// The queue the toolbar and the scheduler act on: the one picked in the sidebar, else the main queue.
+const curQ = () => (filter.startsWith('q:') ? filter.slice(2) : 'main');
+const queues = () => (queue.queues && queue.queues.length ? queue.queues : [{ id: 'main', main: true, name: '', maxParallel: queue.maxParallel || 3, running: queue.running, schedule: {} }]);
+const qObj = (id) => queues().find((q) => q.id === id) || queues()[0];
+const qName = (q) => (q.main && !q.name ? t('mainQueue') : q.name);
 let sortKey = 'order';
 let sortDir = 1;
 let selected = '';
@@ -115,7 +126,7 @@ async function refresh() {
     const status = j.stage === 'asking' ? 'asking' : j.status;
     const total = j.total || j.size || 0;
     return {
-      key: `j:${j.id}`, id: j.id, job: true, name: j.file ? baseName(j.file) : j.title, size: total,
+      key: `j:${j.id}`, id: j.id, job: true, queue: j.queue || 'main', name: j.file ? baseName(j.file) : j.title, size: total,
       pct: j.status === 'done' ? 100 : Math.max(0, Math.min(100, j.percent || 0)), speed: j.status === 'running' ? j.speed : 0, eta: j.status === 'running' ? j.eta : 0,
       status, later: j.later, stage: j.stage, folder: j.file ? dirOf(j.file) : j.out || '', file: j.file || '', category: j.category || catOf(j.title),
       order: j.order || 0, at: 0, kind: j.kind, error: j.error, url: j.url || '',
@@ -135,6 +146,7 @@ const visible = () => rows.filter((r) => {
   if (filter === 'unfinished') return ACTIVE.includes(r.status);
   if (filter === 'finished') return r.status === 'done' || r.status === 'missing';
   if (filter === 'queue') return r.later && ACTIVE.includes(r.status);
+  if (filter.startsWith('q:')) return r.job && ACTIVE.includes(r.status) && r.queue === filter.slice(2);
   return true;
 });
 
@@ -151,7 +163,7 @@ function sorted(list) {
 
 function stText(r) {
   if (r.status === 'missing') return '—';
-  if (r.status === 'queued' && r.later) return t('st.later');
+  if (r.status === 'queued' && r.later) return `${t('st.later')} · ${qName(qObj(r.queue))}`;
   if (r.status === 'queued' && r.stage === 'retry') return t('st.retry');
   return t(`st.${r.status}`);
 }
@@ -173,8 +185,20 @@ function drawHead() {
 function drawSide() {
   const count = (f) => { const keep = filter; filter = f; const n = visible().length; filter = keep; return n; };
   const b = (f, label) => el('button', { class: filter === f ? 'on' : '', type: 'button', onclick: () => { filter = f; draw(); } }, label, el('span', {}, String(count(f))));
+  // Queues like IDM's: pick one to see and run it; drop a download on one to move it there; right-click for more.
+  const qb = (q) => {
+    const btn = b(`q:${q.id}`, `${q.running ? '▶ ' : ''}${qName(q)}`);
+    btn.title = t('dropHere');
+    btn.addEventListener('dragover', (e) => { if (dragKey) { e.preventDefault(); btn.classList.add('drop'); } });
+    btn.addEventListener('dragleave', () => btn.classList.remove('drop'));
+    btn.addEventListener('drop', async (e) => { e.preventDefault(); btn.classList.remove('drop'); const r = rows.find((x) => x.key === dragKey); dragKey = ''; if (r && r.job) await act(r, 'queue', { queue: q.id }); });
+    btn.addEventListener('contextmenu', (e) => { e.preventDefault(); queueMenu(q, e.clientX, e.clientY); });
+    return btn;
+  };
   $('side').replaceChildren(b('all', t('cats.all')), ...CATS.map((c) => b(c, t(`cats.${c}`))), el('div', { class: 'group' }, t('statusGroup')),
-    b('unfinished', t('unfinished')), b('finished', t('finished')), b('queue', t('queue')));
+    b('unfinished', t('unfinished')), b('finished', t('finished')),
+    el('div', { class: 'group' }, t('queuesGroup')), ...queues().map(qb),
+    el('button', { type: 'button', class: 'addq', onclick: newQueue }, t('newQueue')));
 }
 
 function drawRows() {
@@ -206,9 +230,10 @@ function drawRows() {
 }
 
 function drawBar() {
-  $('q-toggle').textContent = queue.running ? t('stopQueue') : t('startQueue');
-  $('q-toggle').className = `btn ${queue.running ? 'stop' : 'primary'}`;
-  if (document.activeElement !== $('max')) $('max').value = String(queue.maxParallel || 3);
+  const cq = qObj(curQ());
+  $('q-toggle').textContent = `${cq.running ? t('stopQueue') : t('startQueue')}${cq.main ? '' : ` · ${qName(cq)}`}`;
+  $('q-toggle').className = `btn ${cq.running ? 'stop' : 'primary'}`;
+  if (document.activeElement !== $('max')) $('max').value = String(cq.maxParallel || 3);
   if (document.activeElement !== $('limit')) $('limit').value = String(queue.speedLimit || 0);
   const r = rows.find((x) => x.key === selected);
   const can = (fn) => Boolean(r && r.job && fn(r));
@@ -221,8 +246,10 @@ function drawBar() {
   $('status').textContent = t('bar', { running: queue.running, waiting: queue.waiting || 0, active: active.length, speed: bytes(active.reduce((s, x) => s + (x.speed || 0), 0)), max: queue.maxParallel || 3 });
 }
 
+let lastSchedQ = '';
 function draw() {
   drawHead(); drawSide(); drawRows(); drawBar();
+  if (lastSchedQ !== curQ()) { lastSchedQ = curQ(); drawSettings(); }
 }
 
 /* ---------- actions ---------- */
@@ -301,6 +328,7 @@ function menu(r, x, y) {
     item(t('moveUp'), () => act(r, 'up'), active && r.status !== 'running'),
     item(t('moveDown'), () => act(r, 'down'), active && r.status !== 'running'),
     item(t('speedLimit'), () => setLimit(r), r.job && r.kind === 'file' && active),
+    ...(r.job && active && r.status !== 'running' ? [el('hr'), ...queues().filter((q) => !(r.later && q.id === r.queue)).map((q) => item(t('moveTo', qName(q)), () => act(r, 'queue', { queue: q.id })))] : []),
     el('hr'),
     item(t('removeEntry'), () => remove(r)),
     item(t('deleteFile'), () => deleteFile(r), Boolean(r.file && r.status === 'done')),
@@ -309,6 +337,24 @@ function menu(r, x, y) {
   const w = m.offsetWidth; const h = m.offsetHeight;
   m.style.left = `${Math.min(x, window.innerWidth - w - 6)}px`;
   m.style.top = `${Math.min(y, window.innerHeight - h - 6)}px`;
+}
+function queueMenu(q, x, y) {
+  const m = $('menu');
+  const item = (label, fn, ok = true) => el('button', { type: 'button', disabled: !ok, onclick: () => { m.hidden = true; fn(); } }, label);
+  m.replaceChildren(
+    item(q.running ? t('stopThis') : t('startThis'), async () => { queue = await window.kdm.queue(q.running ? 'stop' : 'start', q.id) || queue; refresh(); }),
+    item(t('renameQueue'), async () => { const n = await ask(t('renameAsk'), qName(q)); if (n && n.trim()) { queue = await window.kdm.queues('update', q.id, { name: n.trim() }) || queue; draw(); } }),
+    item(t('deleteQueue'), async () => { if (await ask(t('confirmDeleteQueue', qName(q)))) { queue = await window.kdm.queues('delete', q.id) || queue; if (filter === `q:${q.id}`) filter = 'q:main'; refresh(); } }, !q.main),
+  );
+  m.hidden = false;
+  m.style.left = `${Math.min(x, window.innerWidth - m.offsetWidth - 6)}px`;
+  m.style.top = `${Math.min(y, window.innerHeight - m.offsetHeight - 6)}px`;
+}
+async function newQueue() {
+  const n = await ask(t('newQueueAsk'), '');
+  if (!n || !n.trim()) return;
+  const r = await window.kdm.queues('create', '', { name: n.trim() });
+  if (r && r.created) { queue = r; filter = `q:${r.created}`; drawSettings(); refresh(); }
 }
 document.addEventListener('click', (e) => { if (!$('menu').contains(e.target)) $('menu').hidden = true; });
 document.addEventListener('keydown', (e) => {
@@ -330,10 +376,14 @@ function drawSettings() {
       el('button', { class: 'btn', type: 'button', onclick: async () => { const d = await window.kdm.browse(dir); if (d) { queue = await window.kdm.config({ categories: { [c]: d } }) || queue; drawSettings(); } } }, t('change')),
       el('button', { class: 'btn', type: 'button', disabled: !dir, onclick: async () => { queue = await window.kdm.config({ categories: { [c]: '' } }) || queue; drawSettings(); } }, t('clear')));
   }));
-  $('s-on').checked = Boolean(schedule.on);
-  $('s-time').value = schedule.time || '02:00';
-  $('s-after').replaceChildren(...['nothing', 'sleep', 'shutdown'].map((a) => el('option', { value: a }, t(`after.${a}`))));
-  $('s-after').value = schedule.after || 'nothing';
+  const sq = qObj(curQ()); const sch = sq.schedule || {};
+  $('s-title').textContent = t('schedFor', qName(sq));
+  if (document.activeElement !== $('s-on')) $('s-on').checked = Boolean(sch.on);
+  if (document.activeElement !== $('s-time')) $('s-time').value = sch.time || '02:00';
+  if (document.activeElement !== $('s-after')) {
+    $('s-after').replaceChildren(...['nothing', 'sleep', 'shutdown'].map((a) => el('option', { value: a }, t(`after.${a}`))));
+    $('s-after').value = sch.after || 'nothing';
+  }
   $('p-notify').checked = prefs.notifyDone !== false;
   if (document.activeElement !== $('p-proxy')) $('p-proxy').value = queue.proxy || '';
 }
@@ -362,9 +412,9 @@ function applyLang() {
     else { queue = r || queue; $('p-proxy-note').textContent = t('proxySaved'); }
   });
   $('max').replaceChildren(...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => el('option', { value: String(n) }, String(n))));
-  $('max').addEventListener('change', async (e) => { queue = await window.kdm.config({ maxParallel: Number(e.target.value) }) || queue; refresh(); });
+  $('max').addEventListener('change', async (e) => { const n = Number(e.target.value); queue = (curQ() === 'main' ? await window.kdm.config({ maxParallel: n }) : await window.kdm.queues('update', curQ(), { maxParallel: n })) || queue; refresh(); });
   $('limit').addEventListener('change', async (e) => { queue = await window.kdm.config({ speedLimit: Math.max(0, Math.floor(Number(e.target.value) || 0)) }) || queue; refresh(); });
-  $('q-toggle').addEventListener('click', async () => { queue = await window.kdm.queue(queue.running ? 'stop' : 'start') || queue; refresh(); });
+  $('q-toggle').addEventListener('click', async () => { const q = qObj(curQ()); queue = await window.kdm.queue(q.running ? 'stop' : 'start', q.id) || queue; refresh(); });
   const sel = () => rows.find((x) => x.key === selected);
   $('b-resume').addEventListener('click', () => { const r = sel(); if (r && r.status === 'queued' && r.later) act(r, 'later', { later: false }); else act(r, 'resume'); });
   $('b-pause').addEventListener('click', () => act(sel(), 'pause'));
@@ -373,9 +423,10 @@ function applyLang() {
   $('b-down').addEventListener('click', () => act(sel(), 'down'));
   $('b-settings').addEventListener('click', () => { $('settings').hidden = !$('settings').hidden; });
   $('lang').addEventListener('click', async () => { L = await window.kdm.lang(L === 'ar' ? 'en' : 'ar'); applyLang(); });
-  $('s-on').addEventListener('change', async (e) => { schedule = await window.kdm.schedule({ on: e.target.checked }); });
-  $('s-time').addEventListener('change', async (e) => { schedule = await window.kdm.schedule({ time: e.target.value }); });
-  $('s-after').addEventListener('change', async (e) => { schedule = await window.kdm.schedule({ after: e.target.value }); });
+  const setSched = async (patch) => { queue = await window.kdm.queues('update', curQ(), { schedule: patch }) || queue; drawSettings(); };
+  $('s-on').addEventListener('change', (e) => setSched({ on: e.target.checked }));
+  $('s-time').addEventListener('change', (e) => setSched({ time: e.target.value }));
+  $('s-after').addEventListener('change', (e) => setSched({ after: e.target.value }));
   applyLang();
   await refresh();
   setInterval(refresh, 1000);

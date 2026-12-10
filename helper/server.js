@@ -49,11 +49,26 @@ const queueCfg = (() => {
   if (Number.isFinite(saved.speedLimit) && saved.speedLimit >= 0) cfg.speedLimit = Math.floor(saved.speedLimit);
   cfg.running = saved.running === true;
   if (saved.categories && typeof saved.categories === 'object') for (const c of CATEGORIES) if (typeof saved.categories[c] === 'string' && path.isAbsolute(saved.categories[c])) cfg.categories[c] = saved.categories[c];
+  // Named queues like IDM's. The main queue is this object itself (id "main"); the others live in cfg.queues.
+  cfg.name = typeof saved.name === 'string' && saved.name.trim() ? saved.name.trim().slice(0, 60) : '';
+  cfg.schedule = cleanSchedule(saved.schedule);
+  cfg.queues = (Array.isArray(saved.queues) ? saved.queues : []).filter((q) => q && /^q[a-z0-9]{6,12}$/.test(q.id) && typeof q.name === 'string').slice(0, 30).map((q) => ({
+    id: q.id, name: q.name.trim().slice(0, 60) || 'Queue', maxParallel: Number.isInteger(q.maxParallel) && q.maxParallel >= 1 && q.maxParallel <= 8 ? q.maxParallel : 2,
+    running: q.running === true, finishedAt: 0, schedule: cleanSchedule(q.schedule),
+  }));
   return cfg;
 })();
 // A proxy for downloads (empty = none): http://, https:// or socks5:// with a host and port, nothing else.
 function validProxy(p) { return typeof p === 'string' && p.length < 300 && /^(https?|socks5h?):\/\/([^\s:@/]+(:[^\s@/]*)?@)?[\w.-]+:\d{2,5}\/?$/i.test(p); }
-const saveQueueCfg = () => { try { fs.writeFileSync(QUEUE_CONFIG_FILE, JSON.stringify(queueCfg, null, 2)); } catch { /* disk */ } };
+// A queue's schedule: start every day at time; when it is done: nothing, sleep or shutdown (the app acts on it).
+function cleanSchedule(x) {
+  const o = x && typeof x === 'object' ? x : {};
+  return { on: o.on === true, time: /^([01]\d|2[0-3]):[0-5]\d$/.test(o.time) ? o.time : '02:00', after: ['nothing', 'sleep', 'shutdown'].includes(o.after) ? o.after : 'nothing' };
+}
+const queueOf = (id) => (!id || id === 'main' ? queueCfg : queueCfg.queues.find((q) => q.id === id) || queueCfg);
+const qid = (q) => (q === queueCfg ? 'main' : q.id);
+const allQueues = () => [queueCfg, ...queueCfg.queues];
+const saveQueueCfg = () => { try { fs.writeFileSync(QUEUE_CONFIG_FILE, JSON.stringify({ ...queueCfg, startedSome: undefined, queues: queueCfg.queues.map((q) => ({ ...q, startedSome: undefined })) }, null, 2)); } catch { /* disk */ } };
 const CATEGORY_EXT = {
   video: 'mp4 mkv avi mov wmv flv webm m4v ts m2ts mpg mpeg 3gp mxf',
   music: 'mp3 m4a aac flac wav ogg opus wma aiff',
@@ -446,7 +461,7 @@ function saveQueue() {
   queueTimer = setTimeout(() => {
     const pending = [...jobs.values()].filter((j) => ['queued', 'running', 'asking', 'paused'].includes(j.status)).sort((a, b) => a.order - b.order).map((j) => ({
       url: j.url, title: j.title, option: { ...j.option, cookie: undefined }, folder: j.folder, base: j.base, videoId: j.videoId, key: j.key, force: j.force, fallbackToFile: j.fallbackToFile, attempts: j.attempts || 0,
-      paused: j.status === 'paused', later: Boolean(j.later), limit: j.limit || 0, queuePaused: Boolean(j.queuePaused), size: j.size || 0,
+      paused: j.status === 'paused', later: Boolean(j.later), limit: j.limit || 0, queuePaused: Boolean(j.queuePaused), size: j.size || 0, queue: j.queue || 'main',
     }));
     try { fs.writeFileSync(QUEUE_FILE, JSON.stringify(pending)); } catch { /* disk */ }
   }, 300);
@@ -460,6 +475,7 @@ function restoreQueue() {
     const job = createJob(s.url, s.title, s.option, { folder: s.folder, base: s.base, videoId: s.videoId, key: s.key, force: s.force, fallbackToFile: s.fallbackToFile, hold: true });
     job.attempts = Number(s.attempts) || 0;
     job.later = s.later === true;
+    job.queue = qid(queueOf(s.queue));
     job.limit = Number(s.limit) > 0 ? Math.floor(Number(s.limit)) : 0;
     job.queuePaused = s.queuePaused === true;
     if (Number(s.size) > 0) job.size = Number(s.size);
@@ -560,7 +576,7 @@ function publicJob(j, withPath) {
     percent: j.percent, speed: j.speed, eta: j.eta, pass: j.pass, total: j.total || 0, kind: j.option.kind, extra: j.status === 'asking' ? 'Choose where to save it in the window that opened' : j.extra || '',
     error: j.error, errorCode: j.errorCode, hasFile: Boolean(j.file),
     videoId: j.videoId, key: j.key, size: j.size || 0,
-    category: categoryOf(j.file ? path.basename(j.file) : j.option.name || j.title, j.option.kind), order: j.order, later: Boolean(j.later), limit: j.limit || 0,
+    category: categoryOf(j.file ? path.basename(j.file) : j.option.name || j.title, j.option.kind), order: j.order, later: Boolean(j.later), limit: j.limit || 0, queue: j.queue || 'main',
     ...(withPath ? { out: j.out || '', url: j.url } : {}),
     // Not enough space: how much is needed and free, and every drive, so the app can offer one with room.
     ...(j.space ? { space: j.space, drives: drives() } : {}),
@@ -1323,21 +1339,25 @@ async function downloadSubtitle(job) {
 }
 
 function pump() {
-  const running = [...jobs.values()].filter((j) => j.status === 'running').length;
-  let free = queueCfg.maxParallel - running;
+  // Every queue has its own "at once"; "Start now" downloads belong to the main queue.
+  const busy = {};
+  for (const j of jobs.values()) if (j.status === 'running') { const k = qid(queueOf(j.queue)); busy[k] = (busy[k] || 0) + 1; }
   const waiting = [...jobs.values()].filter((j) => j.status === 'queued').sort((a, b) => a.order - b.order);
   for (const job of waiting) {
-    if (free <= 0) break;
-    // A job waiting for its retry time stays queued but is not started yet; "later" waits for Start queue.
-    if (job.notBefore > Date.now() || (job.later && !queueCfg.running)) continue;
+    const q = queueOf(job.queue); const k = qid(q);
+    if ((busy[k] || 0) >= q.maxParallel) continue;
+    // A job waiting for its retry time stays queued but is not started yet; "later" waits for its queue to start.
+    if (job.notBefore > Date.now() || (job.later && !q.running)) continue;
     startJob(job);
-    if (job.later) queueCfg.startedSome = true;
-    free -= 1;
+    if (job.later) q.startedSome = true;
+    busy[k] = (busy[k] || 0) + 1;
   }
-  // The queue ran and has nothing left: it stops, and the app may do what was chosen ("when done").
-  if (queueCfg.running && queueCfg.startedSome && ![...jobs.values()].some((j) => j.later && ['queued', 'running', 'asking'].includes(j.status))) {
-    Object.assign(queueCfg, { running: false, startedSome: false, finishedAt: Date.now() });
-    saveQueueCfg();
+  // A queue that ran and has nothing left stops, and the app may do what was chosen for it ("when done").
+  for (const q of allQueues()) {
+    if (q.running && q.startedSome && ![...jobs.values()].some((j) => j.later && qid(queueOf(j.queue)) === qid(q) && ['queued', 'running', 'asking'].includes(j.status))) {
+      Object.assign(q, { running: false, startedSome: false, finishedAt: Date.now() });
+      saveQueueCfg();
+    }
   }
   pruneJobs();
   saveQueue();
@@ -1388,7 +1408,10 @@ async function finishClip(job) {
 let orderSeq = 0;
 function queueState() {
   const { maxParallel, speedLimit, running, categories, finishedAt, proxy } = queueCfg;
-  return { maxParallel, speedLimit, running, categories, finishedAt, proxy, waiting: [...jobs.values()].filter((j) => j.later && j.status === 'queued').length };
+  const count = (q, st) => [...jobs.values()].filter((j) => qid(queueOf(j.queue)) === qid(q) && st(j)).length;
+  const queues = allQueues().map((q) => ({ id: qid(q), name: q === queueCfg ? queueCfg.name : q.name, main: q === queueCfg, maxParallel: q.maxParallel, running: q.running, finishedAt: q.finishedAt || 0, schedule: q.schedule,
+    waiting: count(q, (j) => j.later && j.status === 'queued'), active: count(q, (j) => j.status === 'running') }));
+  return { maxParallel, speedLimit, running, categories, finishedAt, proxy, waiting: queues[0].waiting, queues };
 }
 function pruneJobs() {
   const finished = [...jobs.values()].filter((j) => !['queued', 'running', 'asking', 'paused'].includes(j.status));
@@ -1589,7 +1612,7 @@ function createJob(url, title, option, extra = {}) {
     // 'asking': waiting for the user to choose where to save it (Save-as window in the app).
     status: extra.hold ? 'asking' : 'queued', stage: 'prepare', percent: 0, speed: 0, eta: 0, pass: 0,
     error: '', errorCode: '', file: '', proc: null, cancelled: false,
-    order: ++orderSeq, later: false, limit: 0,
+    order: ++orderSeq, later: false, limit: 0, queue: 'main',
   };
   job.tmp = tmpFor(job.out, id);
   jobs.set(id, job);
@@ -1615,7 +1638,7 @@ async function askWhere(job) {
     const file = job.option.kind === 'file';
     const size = file ? await headSize(job).catch(() => 0) : 0;
     if (size) job.size = size;
-    const r = await runInApp('ask.save', { id: job.id, kind: file ? 'file' : 'folder', title: job.title, label: job.label, name: fileNameOf(job), dir: job.out, size, url: job.url, drives: drives() }, 10 * 60000);
+    const r = await runInApp('ask.save', { id: job.id, kind: file ? 'file' : 'folder', title: job.title, label: job.label, name: fileNameOf(job), dir: job.out, size, url: job.url, drives: drives(), queues: queueState().queues.map((q) => ({ id: q.id, name: q.name, main: q.main })) }, 0, { waitUser: true });
     if (job.status !== 'asking') return;
     if (!r || r.cancel) { job.status = 'cancelled'; pump(); return; }
     if (typeof r.dir === 'string' && path.isAbsolute(r.dir)) setOut(job, path.resolve(r.dir));
@@ -1625,8 +1648,20 @@ async function askWhere(job) {
     }
     if (r.overwrite === true) job.force = true;
     // "Later": into the queue; it starts with Start queue (or the scheduler), or Resume / Start now.
-    if (r.later) { job.later = true; }
-  } catch { /* the app did not answer: default folder */ }
+    if (r.later || r.queue || r.newQueue) {
+      job.later = true;
+      // "Add to queue": an existing queue, or one made right there in the window ("+ New queue…").
+      if (typeof r.newQueue === 'string' && r.newQueue.trim() && queueCfg.queues.length < 30) {
+        const q = { id: 'q' + crypto.randomBytes(4).toString('hex'), name: r.newQueue.trim().slice(0, 60), maxParallel: 2, running: false, finishedAt: 0, schedule: cleanSchedule() };
+        queueCfg.queues.push(q); saveQueueCfg();
+        job.queue = q.id;
+      } else job.queue = qid(queueOf(r.queue));
+    }
+  } catch (e) {
+    // The app closed while the window was open: nothing starts by itself; the download waits, paused, in the list.
+    if (e && e.code === 'appGone' && job.status === 'asking') { job.status = 'paused'; job.extra = 'Not started: K Downloader closed before you chose where to save. Resume saves it in the usual folder.'; saveQueue(); return; }
+    /* the app was not running: the usual folder */
+  }
   if (job.status === 'asking') { job.status = 'queued'; pump(); }
 }
 
@@ -1661,7 +1696,7 @@ function restartJob(job) {
 // Moves a waiting job one place up or down among the jobs that have not finished.
 function moveInQueue(job, dir) {
   // Among the ones still waiting (running ones keep their place: they already started).
-  const list = [...jobs.values()].filter((j) => ['queued', 'paused', 'asking', 'error'].includes(j.status)).sort((a, b) => a.order - b.order);
+  const list = [...jobs.values()].filter((j) => ['queued', 'paused', 'asking', 'error'].includes(j.status) && qid(queueOf(j.queue)) === qid(queueOf(job.queue))).sort((a, b) => a.order - b.order);
   const i = list.indexOf(job);
   const k = i + (dir === 'up' ? -1 : 1);
   if (i < 0 || k < 0 || k >= list.length) return false;
@@ -1669,19 +1704,22 @@ function moveInQueue(job, dir) {
   pump();
   return true;
 }
-function startQueue() {
-  queueCfg.running = true; queueCfg.startedSome = false;
+function startQueue(id) {
+  const q = queueOf(id); const k = qid(q);
+  const inQ = (j) => qid(queueOf(j.queue)) === k;
+  q.running = true; q.startedSome = false;
   // Items the queue paused when it was stopped go on again.
-  for (const j of jobs.values()) if (j.status === 'paused' && j.queuePaused) resumeJob(j, { keepLater: true });
+  for (const j of jobs.values()) if (inQ(j) && j.status === 'paused' && j.queuePaused) resumeJob(j, { keepLater: true });
   saveQueueCfg();
   pump();
   // Nothing to run: it stops again at once, without a "done" (nothing was downloaded).
-  if (![...jobs.values()].some((j) => j.later && ['queued', 'running', 'asking'].includes(j.status))) { queueCfg.running = false; saveQueueCfg(); }
+  if (![...jobs.values()].some((j) => inQ(j) && j.later && ['queued', 'running', 'asking'].includes(j.status))) { q.running = false; saveQueueCfg(); }
 }
-function stopQueue() {
-  queueCfg.running = false; queueCfg.startedSome = false;
+function stopQueue(id) {
+  const q = queueOf(id); const k = qid(q);
+  q.running = false; q.startedSome = false;
   for (const j of jobs.values()) {
-    if (!j.later) continue;
+    if (!j.later || qid(queueOf(j.queue)) !== k) continue;
     if (j.status === 'running' && j.option.kind === 'file') { pauseJob(j); j.queuePaused = true; }
   }
   saveQueueCfg();
@@ -1756,15 +1794,16 @@ let commandSeq = 0;
 
 const appOnline = () => Date.now() - appSeen < 5000;
 
-function runInApp(type, params, timeoutMs = 30000) {
+// waitUser: a question for the user (the Save-as window). It waits as long as the user takes, like a Save-as box;
+// it only gives up when the app itself is gone (closed or crashed) for 15 seconds.
+function runInApp(type, params, timeoutMs = 30000, { waitUser = false } = {}) {
   return new Promise((resolve, reject) => {
     if (!appOnline()) return reject(Object.assign(new Error('The K Downloader app is not running. Open it from the Start menu and try again.'), { http: 503 }));
     const id = String(++commandSeq);
-    const timer = setTimeout(() => {
-      appCommands.delete(id);
-      reject(Object.assign(new Error('The app did not answer in time.'), { http: 504 }));
-    }, timeoutMs);
-    appCommands.set(id, { id, type, params, taken: false, finish: (err, result) => { clearTimeout(timer); appCommands.delete(id); err ? reject(err) : resolve(result); } });
+    const fail = (msg, http, code) => { clearTimeout(timer); clearInterval(watch); appCommands.delete(id); reject(Object.assign(new Error(msg), { http, code })); };
+    const timer = waitUser ? null : setTimeout(() => fail('The app did not answer in time.', 504, 'timeout'), timeoutMs);
+    const watch = waitUser ? setInterval(() => { if (Date.now() - appSeen > 15000) fail('The K Downloader app closed before the answer.', 503, 'appGone'); }, 2000) : null;
+    appCommands.set(id, { id, type, params, taken: false, finish: (err, result) => { clearTimeout(timer); clearInterval(watch); appCommands.delete(id); err ? reject(err) : resolve(result); } });
   });
 }
 
@@ -1987,9 +2026,9 @@ async function route(req, res) {
       if (dir) extra.base = dir;
     }
     // later: straight into the queue (it starts with Start queue), like a download manager's "Download later".
-    const later = body.later === true;
+    const later = body.later === true || (typeof body.queue === 'string' && body.queue !== '');
     const job = createJob(url, body.title, option, { ...extra, hold: ask || later });
-    if (later) { job.later = true; if (!ask) { job.status = 'queued'; pump(); } }
+    if (later) { job.later = true; job.queue = qid(queueOf(body.queue)); if (!ask) { job.status = 'queued'; pump(); } }
     if (ask) askWhere(job);
     return send(res, 200, publicJob(job, wantsPaths(req)));
   }
@@ -2205,8 +2244,35 @@ async function route(req, res) {
     pump();
     return send(res, 200, queueState());
   }
-  if (pathname === '/queue/start') { startQueue(); return send(res, 200, queueState()); }
-  if (pathname === '/queue/stop') { stopQueue(); return send(res, 200, queueState()); }
+  if (pathname === '/queue/start') { startQueue(body.queue); return send(res, 200, queueState()); }
+  if (pathname === '/queue/stop') { stopQueue(body.queue); return send(res, 200, queueState()); }
+  // Named queues: make one, change it (name, at once, schedule), delete it (its items go to the main queue).
+  if (pathname === '/queues') {
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 60) : '';
+    if (!name) return send(res, 400, { error: 'A queue needs a name.' });
+    if (queueCfg.queues.length >= 30) return send(res, 400, { error: 'Too many queues.' });
+    const q = { id: 'q' + crypto.randomBytes(4).toString('hex'), name, maxParallel: Number.isInteger(body.maxParallel) && body.maxParallel >= 1 && body.maxParallel <= 8 ? body.maxParallel : 2, running: false, finishedAt: 0, schedule: cleanSchedule(body.schedule) };
+    queueCfg.queues.push(q);
+    saveQueueCfg();
+    return send(res, 200, { ...queueState(), created: q.id });
+  }
+  const qm = pathname.match(/^\/queues\/(main|q[a-z0-9]{6,12})(\/delete)?$/);
+  if (qm) {
+    const q = qm[1] === 'main' ? queueCfg : queueCfg.queues.find((x) => x.id === qm[1]);
+    if (!q) return send(res, 404, { error: 'no such queue' });
+    if (qm[2]) {
+      if (q === queueCfg) return send(res, 409, { error: 'The main queue stays.' });
+      for (const j of jobs.values()) if (j.queue === q.id) j.queue = 'main';
+      queueCfg.queues = queueCfg.queues.filter((x) => x !== q);
+    } else {
+      if (typeof body.name === 'string') { const n = body.name.trim().slice(0, 60); if (q === queueCfg) queueCfg.name = n; else if (n) q.name = n; }
+      if (Number.isInteger(body.maxParallel) && body.maxParallel >= 1 && body.maxParallel <= 8) q.maxParallel = body.maxParallel;
+      if (body.schedule && typeof body.schedule === 'object') q.schedule = cleanSchedule({ ...q.schedule, ...body.schedule });
+    }
+    saveQueueCfg();
+    pump();
+    return send(res, 200, queueState());
+  }
   if (pathname === '/queue/order') {
     // ids: the new order of (some of) the jobs; they take the places those jobs had, in this order.
     const list = (Array.isArray(body.ids) ? body.ids : []).map((x) => jobs.get(String(x))).filter(Boolean);
@@ -2215,7 +2281,7 @@ async function route(req, res) {
     pump();
     return send(res, 200, queueState());
   }
-  const m = pathname.match(/^\/jobs\/([a-f0-9]{12})\/(cancel|reveal|remove|pause|resume|move|restart|up|down|limit|later)$/);
+  const m = pathname.match(/^\/jobs\/([a-f0-9]{12})\/(cancel|reveal|remove|pause|resume|move|restart|up|down|limit|later|queue)$/);
   if (m) {
     const job = jobs.get(m[1]);
     if (!job) return send(res, 404, { error: 'no such job' });
@@ -2233,6 +2299,16 @@ async function route(req, res) {
       if (!['queued', 'paused', 'error'].includes(job.status)) return send(res, 409, { error: 'This download is running.' });
       job.later = body.later !== false;
       if (job.status !== 'queued') resumeJob(job, { keepLater: true }); else pump();
+    }
+    // To another queue: it waits there (like "Add to queue") at the end of that queue's order.
+    if (m[2] === 'queue') {
+      const q = queueOf(body.queue);
+      if (body.queue !== 'main' && q === queueCfg) return send(res, 404, { error: 'no such queue' });
+      if (job.status === 'running' && !(job.later && qid(queueOf(job.queue)) === qid(q))) return send(res, 409, { error: 'This download is running.' });
+      if (!['queued', 'paused', 'error', 'running'].includes(job.status)) return send(res, 409, { error: 'This download is finished.' });
+      job.queue = qid(q); job.later = true; job.order = ++orderSeq;
+      if (job.status === 'queued') pump(); else if (job.status !== 'running') resumeJob(job, { keepLater: true });
+      saveQueue();
     }
     if (m[2] === 'cancel') cancelJob(job);
     if (m[2] === 'pause' && !pauseJob(job)) return send(res, 409, { error: 'This download cannot be paused now.' });

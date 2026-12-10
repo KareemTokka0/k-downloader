@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.14.4 (2026-12-10)
+- The download window's buttons (Cancel / Download later / Start download) always show: with the same-name
+  notice and the space notes the middle of the window scrolls instead of pushing them out. The window is a little taller.
+
 ## 3.14.3 (2026-12-10)
 - **The download window comes to the front.** When K Downloader sits hidden in the tray, Windows kept the window it
   opened behind the browser, so nothing seemed to happen. The window now goes on top of everything for a few

@@ -46,7 +46,7 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
       return known;
     }
     const win = new BrowserWindow({
-      width: 560, height: 470, minWidth: 480, minHeight: 400, show: false, resizable: true, maximizable: false, fullscreenable: false,
+      width: 560, height: 520, minWidth: 480, minHeight: 420, show: false, resizable: true, maximizable: false, fullscreenable: false,
       backgroundColor: '#17181b', icon, title: 'K Downloader', autoHideMenuBar: true,
       // In front of the browser that started it, until the user has answered.
       alwaysOnTop: Boolean(answer),

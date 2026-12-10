@@ -1,6 +1,19 @@
 # Changelog
 
-## 3.14.0 (2026-12-10)
+## 3.14.1 (2026-12-10)
+- **Download window, like a download manager.** A file the browser hands over opens a K Downloader window: name
+  (can be changed), size, the folder (Browse, recent folders) and every drive with its free space, then Start,
+  Later or Cancel. The same window then shows the progress: speed, time left, downloaded of total, Pause / Resume,
+  and Open file / Open folder when done. Arabic or English (button at the top; follows Windows by default).
+- **Not enough space is no longer a dead end:** the window says how much the file needs and how much is free, picks
+  a drive with room by itself, and a download that stopped for space offers "Save on D: (81 GB free)". The Downloads
+  list shows the full sentence instead of "Not enough disk space."
+- Downloads list: Pause / Resume for files, "Window" opens a download's window, and "Later" downloads wait paused.
+- The helper started by Claude Code (MCP) now follows the app's settings (ask where to save, download folder, cache,
+  unfinished parts). Before, a browser download caught while that helper ran never asked where to save.
+- The same file link pressed twice while it is still waiting or running is one download, not two.
+
+## 3.14.0 (not released; tested on Karim's PC)
 - **Updates install silently and come back.** Windows' Defender rule against unknown programs blocked the old
   version's uninstaller, which electron-builder copies to %TEMP% and runs on every update: the update stopped with
   exit code 2 and the app was gone. The installer now removes the old program files itself (no program runs from

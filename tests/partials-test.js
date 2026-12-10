@@ -25,6 +25,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // File server: /small.bin (2 MB), /huge.bin (claims 40 TB), /slow.bin (5 MB, trickled so it can be cancelled).
 const SMALL = Buffer.alloc(2 * 1024 * 1024, 7);
+const slowrBytesAsked = [];
 const files = http.createServer((req, res) => {
   const u = req.url.split('?')[0];
   if (u === '/small.bin') {
@@ -42,6 +43,18 @@ const files = http.createServer((req, res) => {
     if (req.method === 'HEAD') return res.end();
     const chunk = Buffer.alloc(65536); let n = 0;
     const timer = setInterval(() => { if (res.destroyed || n++ > 200) { clearInterval(timer); res.destroy(); } else res.write(chunk); }, 50);
+    return undefined;
+  }
+  if (u === '/slowr.bin') {
+    // 6 MB, trickled, and it honours ranges: a paused download must continue where it stopped.
+    const total = 6 * 1024 * 1024;
+    const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+    const a = range ? Number(range[1]) : 0; const b = range && range[2] ? Number(range[2]) : total - 1;
+    slowrBytesAsked.push(a);
+    res.writeHead(range ? 206 : 200, { 'Content-Length': b - a + 1, 'Accept-Ranges': 'bytes', 'Content-Type': 'application/octet-stream', ...(range ? { 'Content-Range': `bytes ${a}-${b}/${total}` } : {}) });
+    if (req.method === 'HEAD') return res.end();
+    let at = a; const chunk = Buffer.alloc(4096, 5);
+    const timer = setInterval(() => { if (res.destroyed || at > b) { clearInterval(timer); return res.end(); } const n = Math.min(chunk.length, b - at + 1); res.write(chunk.subarray(0, n)); at += n; }, 100);
     return undefined;
   }
   if (u === '/slow.bin') {
@@ -104,6 +117,35 @@ const tree = (d) => { const out = []; const walk = (p) => { for (const n of fs.r
       return j.error;
     });
 
+    await t('the space error carries need, free and the drives (for the download window)', async () => {
+      const r = await req('POST', '/download', { url: 'http://127.0.0.2:18093/huge.bin?again', title: 'huge2', option: { kind: 'file', name: 'huge2.bin' } }, auth);
+      const j = await waitJob(r.data.id, 30000);
+      assert(j.errorCode === 'disk' && j.space && j.space.need > 0 && j.space.free >= 0 && /^[A-Z]:$/i.test(j.space.drive), 'space: ' + JSON.stringify(j.space));
+      assert(Array.isArray(j.drives) && j.drives.length, 'no drives');
+      return `${j.space.drive} needs ${(j.space.need / 1024 ** 4).toFixed(0)} TB`;
+    });
+
+    await t('pause keeps the parts and resume continues from them', async () => {
+      const r = await req('POST', '/download', { url: 'http://127.0.0.2:18093/slowr.bin', title: 'slowr', option: { kind: 'file', name: 'slowr.bin' } }, auth);
+      await sleep(3500);
+      const p = await req('POST', `/jobs/${r.data.id}/pause`, {}, auth);
+      assert(p.status === 200, 'pause ' + p.status);
+      let j; for (let i = 0; i < 40; i++) { j = (await req('GET', `/jobs/${r.data.id}`, null, auth)).data; if (j.status === 'paused') break; await sleep(250); }
+      assert(j.status === 'paused', 'status ' + j.status);
+      const parts = tree(path.join(OUT, '.kd-partial')).filter((f) => /slowr/.test(f));
+      assert(parts.length, 'parts were deleted on pause');
+      const asked = slowrBytesAsked.length;
+      await req('POST', `/jobs/${r.data.id}/resume`, {}, auth);
+      j = await waitJob(r.data.id, 60000);
+      assert(j.status === 'done', `after resume: ${j.status} ${j.error}`);
+      assert(fs.statSync(path.join(OUT, 'slowr.bin')).size === 6 * 1024 * 1024, 'wrong size');
+      const later = slowrBytesAsked.slice(asked);
+      // aria2's first request after a restart has no range (it learns the size); every part request continues.
+      const ranged = later.filter((a) => a > 0);
+      assert(ranged.length && ranged.length >= later.length - 1, 'resume started from 0: ' + later.join(','));
+      return `${ranged.length} parts continued after the pause`;
+    });
+
     await t('cancelling removes the parts', async () => {
       const r = await req('POST', '/download', { url: 'http://127.0.0.2:18093/slow.bin', title: 'slow', option: { kind: 'file', name: 'slow.bin' } }, auth);
       await sleep(2500);
@@ -134,6 +176,26 @@ const tree = (d) => { const out = []; const walk = (p) => { for (const n of fs.r
       assert(asked && asked.size === SMALL.length && Array.isArray(asked.drives) && asked.drives.length, 'question lacked size or drives');
       assert(j.status === 'done' && fs.existsSync(path.join(OTHER, 'renamed.bin')), `not saved where chosen: ${j.status} ${j.error}`);
       assert(!fs.existsSync(path.join(OUT, 'renamed.bin')), 'also written to the default folder');
+    });
+
+    await t('Save-as "Later" waits paused; the same link again is the same job', async () => {
+      const appLoop = setInterval(async () => {
+        const c = (await req('GET', '/app/commands', null, auth).catch(() => ({ data: {} }))).data;
+        for (const cmd of (c && c.commands) || []) {
+          await req('POST', `/app/commands/${cmd.id}/result`, { result: cmd.type === 'ask.save' ? { dir: OTHER, name: 'later.bin', later: true } : true }, auth);
+        }
+      }, 200);
+      await sleep(800);
+      const body = { url: 'http://127.0.0.2:18093/small.bin?later', title: 'later', option: { kind: 'file', name: 'small.bin' }, ask: true };
+      const r = await req('POST', '/download', body, auth);
+      let j; for (let i = 0; i < 40; i++) { j = (await req('GET', `/jobs/${r.data.id}`, null, auth)).data; if (j.status === 'paused') break; await sleep(250); }
+      assert(j.status === 'paused', 'status ' + j.status);
+      const again = await req('POST', '/download', body, auth);
+      assert(again.data.id === r.data.id, 'a second job was made for the same link');
+      clearInterval(appLoop);
+      await req('POST', `/jobs/${r.data.id}/resume`, {}, auth);
+      j = await waitJob(r.data.id);
+      assert(j.status === 'done' && fs.existsSync(path.join(OTHER, 'later.bin')), `${j.status} ${j.error}`);
     });
 
     await t('leftovers of older versions are listed, deletable, and swept when too old', async () => {

@@ -293,7 +293,7 @@ function createWindow() {
     if (status !== 200 || !data.commands) return;
     // Each command runs on its own, so a slow image site never holds up the others.
     for (const c of data.commands) {
-      (c.type === 'ask.save' ? { run: (t, p) => askSave(p) } : c.type.startsWith('images.') ? scraper : browser).run(c.type, c.params || {})
+      (c.type === 'ask.save' ? { run: (t, p) => askSave(p) } : c.type === 'dl.show' ? { run: async (t, p) => downloadWindows.show(p.id) } : c.type.startsWith('images.') ? scraper : browser).run(c.type, c.params || {})
         .then((result) => api('POST', `/app/commands/${c.id}/result`, { result }), (e) => api('POST', `/app/commands/${c.id}/result`, { error: e.message }));
     }
   }, 700);
@@ -342,33 +342,11 @@ function createTray() {
 }
 let createTrayMenu = () => {};
 
-/* ---------- Save-as window for browser downloads ---------- */
+/* ---------- download window for browser downloads ---------- */
 
-const gb = (b) => `${(b / 1024 ** 3).toFixed(b < 10 * 1024 ** 3 ? 1 : 0)} GB`;
-// Windows' own Save-as / folder window, in front of whatever the user is doing. The title shows the file's size
-// and the free space of every drive, so the right drive is obvious before saving.
-async function askSave(p) {
-  const size = Number(p.size) || 0;
-  const free = (Array.isArray(p.drives) ? p.drives : []).map((d) => `${d.drive} ${gb(d.free)} free`).join(' · ');
-  const what = p.kind === 'file' ? String(p.name || 'file') : `${String(p.title || 'video').slice(0, 60)}${p.label ? ` (${p.label})` : ''}`;
-  const title = `Save ${what}${size ? ` · ${gb(size)}` : ''}${free ? `  —  ${free}` : ''}`;
-  // A tiny invisible top-most owner, so the window opens in front of the browser instead of behind it.
-  const owner = new BrowserWindow({ width: 1, height: 1, show: false, alwaysOnTop: true, skipTaskbar: true, frame: false, transparent: true, focusable: true });
-  owner.showInactive(); owner.focus();
-  try {
-    const dir = p.dir && fs.existsSync(p.dir) ? p.dir : settings.out;
-    if (p.kind === 'file') {
-      const r = await dialog.showSaveDialog(owner, { title, defaultPath: path.join(dir, String(p.name || 'download')), buttonLabel: 'Save' });
-      if (r.canceled || !r.filePath) return { cancel: true };
-      return { dir: path.dirname(r.filePath), name: path.basename(r.filePath) };
-    }
-    const r = await dialog.showOpenDialog(owner, { title, defaultPath: dir, buttonLabel: 'Save here', properties: ['openDirectory', 'createDirectory'] });
-    if (r.canceled || !r.filePaths[0]) return { cancel: true };
-    return { dir: r.filePaths[0] };
-  } finally {
-    owner.destroy();
-  }
-}
+// Asks where to save (with every drive's free space), then shows that download's progress: app/dlwindow.js.
+const downloadWindows = require('./dlwindow.js')({ api, getSettings: () => settings, saveSettings, icon: ICON });
+const askSave = (p) => downloadWindows.ask(p);
 
 /* ---------- ipc ---------- */
 
@@ -417,6 +395,7 @@ ipcMain.handle('kd:update', async (e, action, value) => {
   if (action === 'install') await installUpdate();
   return { ...updater.state(), autoInstall: settings.autoInstall };
 });
+ipcMain.handle('kd:downloadWindow', (e, id) => downloadWindows.show(id));
 ipcMain.handle('kd:browser', (e, action, arg) => (browser ? browser.command(action, arg) : null));
 ipcMain.handle('kd:browserShow', (e, on) => { if (browser) browser.show(Boolean(on)); });
 ipcMain.handle('kd:browserBounds', (e, b) => { if (browser && b) browser.setBounds(b); });

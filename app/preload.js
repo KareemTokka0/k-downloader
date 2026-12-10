@@ -25,5 +25,6 @@ contextBridge.exposeInMainWorld('kd', {
   onBrowserState: (fn) => ipcRenderer.on('kd:browserState', (e, s) => fn(s)),
   onToast: (fn) => ipcRenderer.on('kd:toast', (e, t) => fn(t)),
   update: (action, value) => ipcRenderer.invoke('kd:update', action, value),
+  downloadWindow: (id) => ipcRenderer.invoke('kd:downloadWindow', id),
   onUpdate: (fn) => ipcRenderer.on('kd:update', (e, s) => fn(s)),
 });

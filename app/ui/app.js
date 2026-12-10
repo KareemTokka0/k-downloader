@@ -730,6 +730,9 @@ let lastJobs = [];
 function jobStatusText(j) {
   if (j.status === 'queued') return 'Queued';
   if (j.status === 'cancelled') return 'Cancelled';
+  if (j.status === 'paused') return j.percent ? `Paused at ${Math.floor(j.percent)}%` : 'Paused (download later)';
+  // Not enough space: the helper's own sentence says how much is needed and free on which drive.
+  if (j.status === 'error' && j.errorCode === 'disk' && j.error) return j.error;
   if (j.status === 'done') return j.kind === 'gpu-whisper' ? 'Installed' : 'Done';
   if (j.status === 'error') return (j.kind === 'file' && FILE_ERRORS[j.errorCode]) || ERRORS[j.errorCode] || ERRORS.unknown;
   if (j.stage === 'prepare') return 'Preparing...';
@@ -752,18 +755,22 @@ function renderJobs() {
   const box = $('jobs');
   if (!lastJobs.length) { box.hidden = true; return; }
   box.hidden = false;
-  const active = lastJobs.filter((j) => ['queued', 'running'].includes(j.status));
+  const active = lastJobs.filter((j) => ['queued', 'running', 'paused'].includes(j.status));
   box.replaceChildren(...[
     h('div', { class: 'section', style: 'margin-top:0' }, active.length ? `Downloads · ${active.length} active` : 'Downloads'),
     ...lastJobs.slice(0, 40).map((j) => {
       const running = ['queued', 'running'].includes(j.status);
+      const file = j.kind === 'file';
+      // A plain file has its own window (progress, pause, other drive when space is short), like a download manager.
+      const win = file ? h('button', { class: 'link', onclick: () => kd.downloadWindow(j.id) }, 'Window') : null;
       return h('div', { class: 'job' },
         h('div', { class: 'job-title', title: j.title }, `${j.label} · `, h('bdi', {}, j.title)),
-        running ? h('div', { class: 'bar' }, h('div', { class: 'fill', style: `width:${j.percent}%` })) : null,
+        running || j.status === 'paused' ? h('div', { class: 'bar' }, h('div', { class: 'fill', style: `width:${j.percent}%` })) : null,
         h('div', { class: 'job-line', style: 'justify-content:space-between' },
           h('span', { class: j.status === 'error' ? 'err' : '', title: j.error || '' }, jobStatusText(j)),
-          h('span', {}, running ? jobAction('Cancel', `/jobs/${j.id}/cancel`)
-            : [j.status === 'done' ? h('button', { class: 'link', onclick: () => kd.showItem(j.file) }, 'Show') : null, jobAction('Hide', `/jobs/${j.id}/remove`)])));
+          h('span', {}, running ? [win, file && j.status === 'running' ? jobAction('Pause', `/jobs/${j.id}/pause`) : null, jobAction('Cancel', `/jobs/${j.id}/cancel`)]
+            : j.status === 'paused' ? [win, jobAction('Resume', `/jobs/${j.id}/resume`), jobAction('Cancel', `/jobs/${j.id}/cancel`)]
+              : [j.status === 'done' ? h('button', { class: 'link', onclick: () => kd.showItem(j.file) }, 'Show') : null, j.status === 'error' ? win : null, jobAction('Hide', `/jobs/${j.id}/remove`)])));
     }),
     active.length > 1 ? jobAction('Cancel all', '/jobs/cancel-all') : null].filter(Boolean));
 }

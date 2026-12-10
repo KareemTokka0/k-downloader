@@ -12,7 +12,7 @@ const images = require('./images.js');
 const videos = require('./videos.js');
 const translate = require('./translate.js');
 
-const VERSION = '3.6.1';
+const VERSION = '3.7.0';
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.KD_PORT) || 17653;
 const ROOT = path.resolve(__dirname, '..');
@@ -57,6 +57,17 @@ const WHISPER_MODELS = {
 const WHISPER_LANGS = ['auto', 'ar', 'en', 'fr', 'de', 'es', 'it', 'tr', 'ru', 'hi', 'ur', 'fa', 'id', 'pt', 'zh', 'ja', 'ko'];
 // Partial plain-file downloads live here between runs, so a cancelled or interrupted one resumes.
 const FILES = path.join(CACHE, 'files');
+// Where an unfinished download is written. 'beside' (default): a hidden ".kd-partial" folder inside the folder the
+// file is saved to, so it fills the drive the user chose (not C:) and needs no copy across drives at the end.
+// 'cache': the cache folder, as before 3.13.
+const PARTIALS = process.env.KD_PARTIALS === 'cache' ? 'cache' : 'beside';
+// Ask where to save each download started from the browser, like a download manager's "Save as" window.
+const ASK_WHERE = process.env.KD_ASK === '1';
+// Unfinished downloads that are not resumed are deleted after this many days (0 = keep until deleted by hand).
+const KEEP_DAYS = [0, 1, 3, 7, 30].includes(Number(process.env.KD_KEEP_DAYS)) && process.env.KD_KEEP_DAYS !== '' ? Number(process.env.KD_KEEP_DAYS) : 3;
+const UNFINISHED_FILE = path.join(DATA, 'unfinished.json');
+const GB = 1024 ** 3;
+const MIN_FREE = 512 * 1024 ** 2; // kept free on top of the file itself
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
 const HISTORY_FILE = path.join(DATA, 'history.json');
 const ENGINE_FILE = path.join(DATA, 'engine.json');
@@ -391,7 +402,7 @@ let queueTimer = 0;
 function saveQueue() {
   clearTimeout(queueTimer);
   queueTimer = setTimeout(() => {
-    const pending = [...jobs.values()].filter((j) => ['queued', 'running'].includes(j.status)).map((j) => ({
+    const pending = [...jobs.values()].filter((j) => ['queued', 'running', 'asking'].includes(j.status)).map((j) => ({
       url: j.url, title: j.title, option: { ...j.option, cookie: undefined }, folder: j.folder, base: j.base, videoId: j.videoId, key: j.key, force: j.force, fallbackToFile: j.fallbackToFile, attempts: j.attempts || 0,
     }));
     try { fs.writeFileSync(QUEUE_FILE, JSON.stringify(pending)); } catch { /* disk */ }
@@ -492,8 +503,9 @@ const wantsPaths = (req) => req.headers['x-kd-paths'] === '1';
 function publicJob(j, withPath) {
   return {
     ...(withPath ? { file: j.file || '' } : {}),
-    id: j.id, title: j.title, label: j.label, status: j.status, stage: j.stage,
-    percent: j.percent, speed: j.speed, eta: j.eta, pass: j.pass, total: j.total || 0, kind: j.option.kind, extra: j.extra || '',
+    // Waiting for the Save-as answer shows as queued, so every client (app, extension, userscript) understands it.
+    id: j.id, title: j.title, label: j.label, status: j.status === 'asking' ? 'queued' : j.status, stage: j.status === 'asking' ? 'asking' : j.stage,
+    percent: j.percent, speed: j.speed, eta: j.eta, pass: j.pass, total: j.total || 0, kind: j.option.kind, extra: j.status === 'asking' ? 'Choose where to save it in the window that opened' : j.extra || '',
     error: j.error, errorCode: j.errorCode, hasFile: Boolean(j.file),
     videoId: j.videoId, key: j.key,
   };
@@ -525,6 +537,127 @@ function handleLine(job, line) {
     job.speed = 0;
     job.eta = 0;
   }
+}
+
+/* ---------- unfinished downloads: where they live, free space, cleanup ---------- */
+
+function partialRoot(out) {
+  if (PARTIALS === 'cache') return CACHE;
+  const dir = path.join(out, '.kd-partial');
+  try {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+      spawn('attrib', ['+h', dir], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
+    }
+    return dir;
+  } catch {
+    return CACHE; // a destination that cannot be written to yet (a drive that is gone): fall back to the cache
+  }
+}
+const tmpFor = (out, id) => (PARTIALS === 'cache' ? path.join(TMP, id) : path.join(partialRoot(out), id));
+const filesFor = (out) => (PARTIALS === 'cache' ? FILES : path.join(partialRoot(out), 'files'));
+
+// Free bytes on the drive that holds dir (the nearest folder that exists), or null when it cannot be read.
+function freeBytes(dir) {
+  try {
+    let d = path.resolve(dir);
+    while (!fs.existsSync(d)) { const up = path.dirname(d); if (up === d) break; d = up; }
+    const s = fs.statfsSync(d);
+    return s.bavail * s.bsize;
+  } catch {
+    return null;
+  }
+}
+const driveOf = (p) => (path.parse(path.resolve(String(p || ''))).root || '').replace(/\\$/, '');
+const fmtGB = (b) => `${(b / GB).toFixed(b < 10 * GB ? 1 : 0)} GB`;
+function drives() {
+  const out = [];
+  for (let c = 67; c <= 90; c++) {
+    const root = `${String.fromCharCode(c)}:\\`;
+    try { const s = fs.statfsSync(root); if (s.blocks) out.push({ drive: root.slice(0, 2), free: s.bavail * s.bsize, total: s.blocks * s.bsize }); } catch { /* no such drive */ }
+  }
+  return out;
+}
+function spaceError(need, dir) {
+  const free = freeBytes(dir) || 0;
+  return Object.assign(new Error(`Not enough space on drive ${driveOf(dir)} — this download needs ${fmtGB(need)} and ${fmtGB(free)} is free. Free some space, or save it to another drive.`), { code: 'disk' });
+}
+function dirSize(d) {
+  let s = 0;
+  try { for (const n of fs.readdirSync(d)) { try { const st = fs.statSync(path.join(d, n)); if (st.isFile()) s += st.size; } catch { /* gone */ } } } catch { /* gone */ }
+  return s;
+}
+
+// The size of a plain file before downloading it: HEAD, or a one-byte GET when HEAD is refused. 0 = unknown.
+async function headSize(job) {
+  const headers = { 'User-Agent': BROWSER_UA, ...(job.option.referer ? { Referer: job.option.referer } : {}), ...(job.option.cookie ? { Cookie: job.option.cookie } : {}) };
+  const ask = async (method, extra) => {
+    const r = await fetch(job.url, { method, headers: { ...headers, ...extra }, redirect: 'follow', signal: AbortSignal.timeout(8000) });
+    try { if (r.body) await r.body.cancel(); } catch { /* nothing to cancel */ }
+    return r;
+  };
+  let n = 0;
+  const h = await ask('HEAD', {}).catch(() => null);
+  if (h && h.ok) n = Number(h.headers.get('content-length')) || 0;
+  if (!n) {
+    const g = await ask('GET', { Range: 'bytes=0-0' }).catch(() => null);
+    const m = g && /\/(\d+)\s*$/.exec(g.headers.get('content-range') || '');
+    if (m) n = Number(m[1]);
+  }
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function loadUnfinished() {
+  try { const j = JSON.parse(fs.readFileSync(UNFINISHED_FILE, 'utf8')); return Array.isArray(j) ? j : []; } catch { return []; }
+}
+function saveUnfinished(list) {
+  try { fs.writeFileSync(UNFINISHED_FILE, JSON.stringify(list, null, 1)); } catch { /* disk */ }
+}
+function rememberUnfinished(job) {
+  const dir = job.partialDir;
+  if (!dir || !fs.existsSync(dir) || !dirSize(dir)) return;
+  const list = loadUnfinished().filter((u) => u.dir !== dir);
+  list.push({ id: crypto.randomBytes(5).toString('hex'), url: job.url, title: job.title, option: { ...job.option, cookie: undefined }, out: job.out, dir, time: new Date().toISOString(), error: job.errorCode || '' });
+  saveUnfinished(list);
+}
+function forgetUnfinished(dir) {
+  const list = loadUnfinished();
+  if (list.some((u) => u.dir === dir)) saveUnfinished(list.filter((u) => u.dir !== dir));
+}
+function removePartial(dir) {
+  fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 }, () => {});
+  forgetUnfinished(dir);
+}
+const activeDirs = () => new Set([...jobs.values()].filter((j) => ['queued', 'running', 'asking'].includes(j.status)).map((j) => j.partialDir).filter(Boolean));
+
+// Lists leftovers of older versions (cache\files) too, and deletes unfinished downloads nobody resumed in time.
+function sweepUnfinished() {
+  const list = loadUnfinished();
+  const known = new Set(list.map((u) => u.dir));
+  const active = activeDirs();
+  try {
+    for (const n of fs.readdirSync(FILES)) {
+      const d = path.join(FILES, n);
+      if (known.has(d) || active.has(d) || !fs.statSync(d).isDirectory()) continue;
+      const name = fs.readdirSync(d).find((x) => !x.endsWith('.aria2'));
+      if (!name) { fs.rm(d, { recursive: true, force: true }, () => {}); continue; }
+      list.push({ id: crypto.randomBytes(5).toString('hex'), url: '', title: name, option: null, out: '', dir: d, time: fs.statSync(d).mtime.toISOString(), legacy: true });
+    }
+  } catch { /* no cache\files yet */ }
+  const keep = [];
+  for (const u of list) {
+    if (!u || !u.dir || !fs.existsSync(u.dir)) continue;
+    if (KEEP_DAYS && Date.now() - Date.parse(u.time) > KEEP_DAYS * 86400000 && !active.has(u.dir)) { fs.rm(u.dir, { recursive: true, force: true }, () => {}); continue; }
+    keep.push(u);
+  }
+  saveUnfinished(keep);
+  return keep;
+}
+function publicUnfinished() {
+  return sweepUnfinished().map((u) => {
+    const name = (() => { try { return fs.readdirSync(u.dir).find((x) => !x.endsWith('.aria2')) || u.title; } catch { return u.title; } })();
+    return { id: u.id, title: u.title, name, size: dirSize(u.dir), drive: driveOf(u.dir), folder: u.out || path.dirname(u.dir), time: u.time, resumable: Boolean(u.url && u.option), error: u.error || '', legacy: Boolean(u.legacy) };
+  });
 }
 
 function cleanupTmp(job) {
@@ -972,8 +1105,17 @@ async function downloadFile(job) {
 
 async function downloadFileOnce(job) {
   const { option } = job;
-  const dir = path.join(FILES, crypto.createHash('sha1').update(job.url).digest('hex').slice(0, 16));
+  const dir = path.join(filesFor(job.out), crypto.createHash('sha1').update(job.url).digest('hex').slice(0, 16));
   fs.mkdirSync(dir, { recursive: true });
+  job.partialDir = dir;
+  // Stop before writing when the file cannot fit: a half file that filled the drive helps nobody. Parts already
+  // downloaded (a resumed file) count as written.
+  if (!job.size) job.size = await headSize(job).catch(() => 0);
+  if (job.size) {
+    const free = freeBytes(dir);
+    const have = dirSize(dir);
+    if (free !== null && free + have < job.size + MIN_FREE) throw spaceError(job.size - have, dir);
+  }
   const args = [
     '--dir', dir, '--continue=true', '--disable-ipv6=true', '--auto-save-interval=1', '--max-connection-per-server=16', '--split=16', '--min-split-size=1M',
     '--file-allocation=none', '--auto-file-renaming=false', '--allow-overwrite=true', '--remote-time=true',
@@ -1165,7 +1307,7 @@ async function finishClip(job) {
 }
 
 function pruneJobs() {
-  const finished = [...jobs.values()].filter((j) => !['queued', 'running'].includes(j.status));
+  const finished = [...jobs.values()].filter((j) => !['queued', 'running', 'asking'].includes(j.status));
   for (const j of finished.slice(0, Math.max(0, finished.length - MAX_KEPT_JOBS))) jobs.delete(j.id);
 }
 
@@ -1175,6 +1317,10 @@ async function startJob(job) {
   try {
     fs.mkdirSync(job.out, { recursive: true });
     fs.mkdirSync(job.tmp, { recursive: true });
+    // Media sizes are only known once the download runs: at least refuse a drive that is already nearly full.
+    if (job.option.kind !== 'file') {
+      for (const d of new Set([job.out, job.tmp])) { const free = freeBytes(d); if (free !== null && free < MIN_FREE * 2) throw spaceError(MIN_FREE * 2, d); }
+    }
     if (job.option.kind === 'thumbnail') await downloadThumbnail(job);
     else if (job.option.kind === 'subtitle') await downloadSubtitle(job);
     else if (job.option.kind === 'frame') await downloadFrame(job);
@@ -1231,6 +1377,12 @@ async function startJob(job) {
   job.eta = 0;
   job.proc = null;
   cleanupTmp(job);
+  // A plain file's parts: gone when cancelled, kept and listed (resume or delete) when it failed, forgotten when done.
+  if (job.partialDir) {
+    if (job.status === 'cancelled') removePartial(job.partialDir);
+    else if (job.status === 'error') rememberUnfinished(job);
+    else forgetUnfinished(job.partialDir);
+  }
   pump();
 }
 
@@ -1341,17 +1493,49 @@ function createJob(url, title, option, extra = {}) {
     fallbackToFile: extra.fallbackToFile === true,
     folder, base,
     out: folder ? path.join(base, folder) : base,
-    tmp: path.join(TMP, id),
-    status: 'queued', stage: 'prepare', percent: 0, speed: 0, eta: 0, pass: 0,
+    tmp: '',
+    // 'asking': waiting for the user to choose where to save it (Save-as window in the app).
+    status: extra.hold ? 'asking' : 'queued', stage: 'prepare', percent: 0, speed: 0, eta: 0, pass: 0,
     error: '', errorCode: '', file: '', proc: null, cancelled: false,
   };
+  job.tmp = tmpFor(job.out, id);
   jobs.set(id, job);
   pump();
   return job;
 }
 
+// Points a job at another folder (the user's Save-as answer); its unfinished parts follow it to that drive.
+function setOut(job, dir) {
+  job.base = dir; job.folder = ''; job.out = dir;
+  job.tmp = tmpFor(dir, job.id);
+}
+const fileNameOf = (job) => {
+  if (job.option.name) return job.option.name;
+  try { const n = decodeURIComponent(new URL(job.url).pathname.split('/').pop() || ''); if (n && /\.[a-z0-9]{1,8}$/i.test(n)) return n.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').slice(0, 150); } catch { /* not a URL path */ }
+  return String(job.title || 'download').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').slice(0, 150);
+};
+
+// Asks the app where this download should go. No answer (app closed, window ignored for 10 minutes) = the
+// default folder, so nothing ever waits forever.
+async function askWhere(job) {
+  try {
+    const file = job.option.kind === 'file';
+    const size = file ? await headSize(job).catch(() => 0) : 0;
+    if (size) job.size = size;
+    const r = await runInApp('ask.save', { kind: file ? 'file' : 'folder', title: job.title, label: job.label, name: fileNameOf(job), dir: job.out, size, drives: drives() }, 10 * 60000);
+    if (job.status !== 'asking') return;
+    if (!r || r.cancel) { job.status = 'cancelled'; pump(); return; }
+    if (typeof r.dir === 'string' && path.isAbsolute(r.dir)) setOut(job, path.resolve(r.dir));
+    if (file && typeof r.name === 'string') {
+      const name = r.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim().slice(0, 150);
+      if (name && !/^\.+$/.test(name)) job.option.name = name;
+    }
+  } catch { /* the app did not answer: default folder */ }
+  if (job.status === 'asking') { job.status = 'queued'; pump(); }
+}
+
 function cancelJob(job) {
-  if (job.status === 'queued') {
+  if (job.status === 'queued' || job.status === 'asking') {
     job.status = 'cancelled';
     pump();
   } else if (job.status === 'running') {
@@ -1552,6 +1736,8 @@ async function route(req, res) {
     return job ? send(res, 200, publicJob(job, wantsPaths(req))) : send(res, 404, { error: 'not found' });
   }
 
+  if (req.method === 'GET' && pathname === '/unfinished') return send(res, 200, { items: publicUnfinished(), keepDays: KEEP_DAYS, partials: PARTIALS });
+  if (req.method === 'GET' && pathname === '/disk') return send(res, 200, { drives: drives(), out: { path: OUT, drive: driveOf(OUT), free: freeBytes(OUT) }, cache: { path: CACHE, drive: driveOf(CACHE), free: freeBytes(CACHE) } });
   if (req.method === 'GET' && pathname === '/update') return send(res, 200, updateState);
   if (req.method === 'GET' && pathname === '/gpu') {
     const nv = nvidiaInfo();
@@ -1619,7 +1805,22 @@ async function route(req, res) {
     if (inFlight) return send(res, 200, publicJob(inFlight));
     const existing = extra.force ? null : findDownloaded(String(extra.videoId || ''), String(extra.key || ''));
     if (existing) return send(res, 409, { error: 'already downloaded', duplicate: { id: existing.id, title: existing.title, label: existing.label } });
-    return send(res, 200, publicJob(createJob(url, body.title, option, extra), wantsPaths(req)));
+    // Started by the user in the browser (not Claude, not a playlist): ask where to save it, if that is switched on.
+    const ask = ASK_WHERE && body.ask === true && appOnline() && !currentProject();
+    const job = createJob(url, body.title, option, { ...extra, hold: ask });
+    if (ask) askWhere(job);
+    return send(res, 200, publicJob(job, wantsPaths(req)));
+  }
+  // Unfinished downloads: list, resume (same folder, so the parts already on disk are reused), delete.
+  if (pathname === '/unfinished/resume' || pathname === '/unfinished/delete') {
+    const entry = loadUnfinished().find((u) => u.id === String(body.id || ''));
+    if (!entry) return send(res, 404, { error: 'not found' });
+    if (pathname === '/unfinished/delete') { removePartial(entry.dir); return send(res, 200, { ok: true }); }
+    if (!entry.url || !entry.option || !validOption(entry.option)) return send(res, 400, { error: 'This one cannot be resumed (it was left by an older version). Delete it and download again.' });
+    forgetUnfinished(entry.dir);
+    const job = createJob(entry.url, entry.title, validOption(entry.option), { base: entry.out });
+    job.extra = 'resumed: continues from where it stopped';
+    return send(res, 200, publicJob(job, wantsPaths(req)));
   }
   if (pathname === '/keys') {
     const keys = images.loadKeys(KEYS_FILE);
@@ -1894,6 +2095,9 @@ server.listen(PORT, HOST, () => {
   console.log(`Saving to:   ${OUT}`);
   const resumed = restoreQueue();
   if (resumed) console.log(`Resumed ${resumed} unfinished download(s).`);
+  // Unfinished downloads nobody resumed are cleared after KEEP_DAYS (and older versions' leftovers get listed).
+  setTimeout(() => { try { sweepUnfinished(); } catch { /* never stop the helper */ } }, 20 * 1000);
+  setInterval(() => { try { sweepUnfinished(); } catch { /* never stop the helper */ } }, 6 * 60 * 60 * 1000).unref();
   console.log(`Install script: http://${HOST}:${PORT}${USERSCRIPT_PATH}`);
   console.log('Keep this running while downloading.');
 });

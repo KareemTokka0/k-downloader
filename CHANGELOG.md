@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.13.0 (2026-12-10)
+- **Unfinished downloads no longer fill C:.** Parts are written into a hidden `.kd-partial` folder next to the
+  file, on the drive it is saved to (not in the cache on C:), and moved into place without a cross-drive copy.
+  A failed plain-file download used to stay in `cache\files` forever (one user had 56 GB of half files there).
+- **Space check before writing:** a file bigger than the drive's free space is refused at once with how much it
+  needs and how much is free; media downloads refuse a drive that is nearly full.
+- **Save-as window** (Settings > Ask where to save each download, on by default): browser downloads open
+  Windows' own Save-as / folder window showing the size and every drive's free space. Claude and playlist
+  downloads are not asked.
+- **Settings > Unfinished downloads:** every download that stopped, with its size, Resume (continues from where it
+  stopped) and Delete; deleted by itself after 3 days (1/3/7/30/never). Old leftovers in `cache\files` are listed
+  too. Cancelling deletes the parts at once.
+- Settings: where files that are still downloading go (next to the file / cache folder), and free space per drive.
+- Tests: `tests\partials-test.js` (also in the build and in GitHub Actions).
+
 ## 3.12.1 (2026-11-23)
 - The browser extension takes only downloads it can repeat: a file link, or a file of 20 MB and more. Small
   generated files (invoices, reports, exports behind a login) stay in the browser.

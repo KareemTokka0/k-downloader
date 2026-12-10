@@ -39,7 +39,10 @@ let updater = null;
 
 // cache: where partial downloads, speech models and the GPU engine live (empty = the data folder).
 // projects: an optional root of project folders; downloads can be aimed at a project instead of Downloads.
-const defaults = () => ({ out: path.join(os.homedir(), 'Downloads', 'K Downloader'), startWithWindows: true, firstRunDone: false, updateSource: '', autoInstall: true, cache: '', projects: '', setupDone: false });
+// askWhere: a Save-as window for every download started in the browser (like a download manager).
+// partials: where unfinished downloads are written ('beside' = next to the file, on the drive the user chose).
+// keepDays: unfinished downloads nobody resumed are deleted after this many days (0 = never).
+const defaults = () => ({ out: path.join(os.homedir(), 'Downloads', 'K Downloader'), startWithWindows: true, firstRunDone: false, updateSource: '', autoInstall: true, cache: '', projects: '', setupDone: false, askWhere: true, partials: 'beside', keepDays: 3 });
 function loadSettings() {
   try {
     return { ...defaults(), ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
@@ -91,7 +94,8 @@ function startHelper() {
   // The sign-in task can start us without a usable TEMP; the helper and its tools must never fall back to System32.
   const temp = process.env.TEMP && fs.existsSync(process.env.TEMP) ? process.env.TEMP : app.getPath('temp');
   helper = spawn(NODE, [HELPER], {
-    env: { ...process.env, TEMP: temp, TMP: temp, KD_OUT: settings.out, KD_PORT: String(PORT), KD_CACHE: settings.cache || '', KD_PROJECTS: settings.projects || '' },
+    env: { ...process.env, TEMP: temp, TMP: temp, KD_OUT: settings.out, KD_PORT: String(PORT), KD_CACHE: settings.cache || '', KD_PROJECTS: settings.projects || '',
+      KD_ASK: settings.askWhere === false ? '0' : '1', KD_PARTIALS: settings.partials === 'cache' ? 'cache' : 'beside', KD_KEEP_DAYS: String(settings.keepDays == null ? 3 : settings.keepDays) },
     cwd: path.dirname(NODE), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   helper.stdout.on('data', (d) => { if (DEV) process.stdout.write(`[helper] ${d}`); });
@@ -278,7 +282,7 @@ function createWindow() {
     win, api,
     onState: (state) => { if (win && !win.isDestroyed()) win.webContents.send('kd:browserState', state); },
     onCapture: ({ url, name, referer }) => {
-      api('POST', '/download', { url, title: name || url, option: { kind: 'file', name, referer } }).then(() => { if (win && !win.isDestroyed()) win.webContents.send('kd:toast', `Downloading ${name || url}`); });
+      api('POST', '/download', { url, title: name || url, option: { kind: 'file', name, referer }, ask: true }).then(() => { if (win && !win.isDestroyed()) win.webContents.send('kd:toast', `Downloading ${name || url}`); });
     },
   });
   scraper = createScraper({ onVerify: (site) => { if (win && !win.isDestroyed()) win.webContents.send('kd:toast', `${site} wants to check you are human. Answer in the window that opened.`); } });
@@ -288,7 +292,7 @@ function createWindow() {
     if (status !== 200 || !data.commands) return;
     // Each command runs on its own, so a slow image site never holds up the others.
     for (const c of data.commands) {
-      (c.type.startsWith('images.') ? scraper : browser).run(c.type, c.params || {})
+      (c.type === 'ask.save' ? { run: (t, p) => askSave(p) } : c.type.startsWith('images.') ? scraper : browser).run(c.type, c.params || {})
         .then((result) => api('POST', `/app/commands/${c.id}/result`, { result }), (e) => api('POST', `/app/commands/${c.id}/result`, { error: e.message }));
     }
   }, 700);
@@ -337,6 +341,34 @@ function createTray() {
 }
 let createTrayMenu = () => {};
 
+/* ---------- Save-as window for browser downloads ---------- */
+
+const gb = (b) => `${(b / 1024 ** 3).toFixed(b < 10 * 1024 ** 3 ? 1 : 0)} GB`;
+// Windows' own Save-as / folder window, in front of whatever the user is doing. The title shows the file's size
+// and the free space of every drive, so the right drive is obvious before saving.
+async function askSave(p) {
+  const size = Number(p.size) || 0;
+  const free = (Array.isArray(p.drives) ? p.drives : []).map((d) => `${d.drive} ${gb(d.free)} free`).join(' · ');
+  const what = p.kind === 'file' ? String(p.name || 'file') : `${String(p.title || 'video').slice(0, 60)}${p.label ? ` (${p.label})` : ''}`;
+  const title = `Save ${what}${size ? ` · ${gb(size)}` : ''}${free ? `  —  ${free}` : ''}`;
+  // A tiny invisible top-most owner, so the window opens in front of the browser instead of behind it.
+  const owner = new BrowserWindow({ width: 1, height: 1, show: false, alwaysOnTop: true, skipTaskbar: true, frame: false, transparent: true, focusable: true });
+  owner.showInactive(); owner.focus();
+  try {
+    const dir = p.dir && fs.existsSync(p.dir) ? p.dir : settings.out;
+    if (p.kind === 'file') {
+      const r = await dialog.showSaveDialog(owner, { title, defaultPath: path.join(dir, String(p.name || 'download')), buttonLabel: 'Save' });
+      if (r.canceled || !r.filePath) return { cancel: true };
+      return { dir: path.dirname(r.filePath), name: path.basename(r.filePath) };
+    }
+    const r = await dialog.showOpenDialog(owner, { title, defaultPath: dir, buttonLabel: 'Save here', properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return { cancel: true };
+    return { dir: r.filePaths[0] };
+  } finally {
+    owner.destroy();
+  }
+}
+
 /* ---------- ipc ---------- */
 
 ipcMain.handle('kd:api', (e, method, route, body) => api(method, route, body));
@@ -351,6 +383,15 @@ ipcMain.handle('kd:chooseFolder', async (e, which = 'out') => {
   saveSettings({ [key]: r.filePaths[0] });
   await restartHelper();
   return settings[key];
+});
+// Download options read by the helper at start: each change restarts it.
+ipcMain.handle('kd:setOption', async (e, key, value) => {
+  if (key === 'askWhere') saveSettings({ askWhere: Boolean(value) });
+  else if (key === 'partials') saveSettings({ partials: value === 'cache' ? 'cache' : 'beside' });
+  else if (key === 'keepDays' && [0, 1, 3, 7, 30].includes(Number(value))) saveSettings({ keepDays: Number(value) });
+  else return settings;
+  await restartHelper();
+  return settings;
 });
 ipcMain.handle('kd:clearFolder', async (e, which) => {
   if (!['cache', 'projects'].includes(which)) return '';

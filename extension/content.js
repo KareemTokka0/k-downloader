@@ -816,7 +816,7 @@
       notice.hidden = true;
       const key = optionKey(option);
       try {
-        await api('POST', '/download', { url, title: info.title, option, videoId: info.id, key, force });
+        await api('POST', '/download', { url, title: info.title, option, videoId: info.id, key, force, ask: true });
         await pollJobs();
         startPolling();
         // The row may be far down the list, and progress and notices appear at the top.

@@ -10,6 +10,7 @@ rem Nothing ships unless the preflight passes: syntax, search modules, and a rea
 if not "%KD_SKIP_TESTS%"=="1" (
   echo Running preflight tests...
   "%ROOT%\bin\node.exe" "%ROOT%\tests\preflight.js" || goto :fail
+  "%ROOT%\bin\node.exe" "%ROOT%\tests\partials-test.js" || goto :fail
 )
 if not exist "%BUILD%" mkdir "%BUILD%"
 robocopy "%SRC%." "%BUILD%" /MIR /XD node_modules dist payload /XF build.cmd /NFL /NDL /NJH /NJS >nul

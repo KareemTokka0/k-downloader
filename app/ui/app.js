@@ -585,6 +585,11 @@ async function renderSettings() {
   $('out').textContent = s.out;
   $('data').textContent = s.data;
   $('cache').textContent = s.cacheDir;
+  $('ask-where').checked = s.askWhere !== false;
+  $('partials').value = s.partials === 'cache' ? 'cache' : 'beside';
+  $('keep-days').value = String(s.keepDays == null ? 3 : s.keepDays);
+  renderDisk();
+  renderUnfinished();
   $('projects').textContent = s.projects || 'Not set';
   renderProjects();
   renderSources();
@@ -625,6 +630,47 @@ $('gpu-install').addEventListener('click', async () => { await api('POST', '/dow
 $('open-out').addEventListener('click', () => kd.openPath());
 $('change-out').addEventListener('click', async () => { $('out').textContent = await kd.chooseFolder('out'); });
 $('change-cache').addEventListener('click', async () => { await kd.chooseFolder('cache'); renderSettings(); });
+$('ask-where').addEventListener('change', async (e) => { await kd.setOption('askWhere', e.target.checked); renderSettings(); });
+$('partials').addEventListener('change', async (e) => { await kd.setOption('partials', e.target.value); renderSettings(); });
+$('keep-days').addEventListener('change', async (e) => { await kd.setOption('keepDays', Number(e.target.value)); renderSettings(); });
+
+const fmtSize = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1024 ** 2))} MB`);
+async function renderDisk() {
+  try {
+    const d = await api('GET', '/disk');
+    $('disk-note').textContent = d.drives.map((x) => `${x.drive} ${fmtSize(x.free)} free of ${fmtSize(x.total)}`).join(' · ')
+      + ` — downloads go to ${d.out.drive}, cache on ${d.cache.drive}`
+      + (d.out.free !== null && d.out.free < 5 * 1024 ** 3 ? `. ${d.out.drive} is almost full: change the Downloads folder to another drive.` : '');
+  } catch { $('disk-note').textContent = 'The helper is not answering.'; }
+}
+async function renderUnfinished() {
+  const box = $('unfinished');
+  let r; try { r = await api('GET', '/unfinished'); } catch { box.textContent = ''; return; }
+  const total = r.items.reduce((s, x) => s + x.size, 0);
+  $('unf-note').textContent = r.items.length
+    ? `${r.items.length} unfinished, ${fmtSize(total)} in all. Resume continues from where it stopped; Delete frees the space at once.${r.keepDays ? ` Not resumed within ${r.keepDays} day${r.keepDays > 1 ? 's' : ''}, they are deleted by themselves.` : ''}`
+    : 'Nothing unfinished. A download that stops before the end (no space, connection lost) shows up here to resume or delete.';
+  box.innerHTML = '';
+  for (const x of r.items) {
+    const row = document.createElement('div');
+    row.className = 'unf-row';
+    const info = document.createElement('span');
+    info.textContent = `${x.name} · ${fmtSize(x.size)} on ${x.drive} · ${new Date(x.time).toLocaleString('en-GB')}${x.error ? ` · stopped: ${x.error}` : ''}`;
+    row.appendChild(info);
+    const btns = document.createElement('span');
+    btns.style.whiteSpace = 'nowrap';
+    if (x.resumable) {
+      const res = document.createElement('button'); res.className = 'btn'; res.textContent = 'Resume';
+      res.addEventListener('click', async () => { res.disabled = true; try { await api('POST', '/unfinished/resume', { id: x.id }); toast(`Resuming ${x.name}`); } catch (e) { toast(e.message || 'Could not resume'); } renderUnfinished(); });
+      btns.appendChild(res); btns.appendChild(document.createTextNode(' '));
+    }
+    const del = document.createElement('button'); del.className = 'btn'; del.textContent = 'Delete';
+    del.addEventListener('click', async () => { if (!confirm(`Delete the unfinished ${x.name} (${fmtSize(x.size)})? This frees the space; it cannot be resumed afterwards.`)) return; del.disabled = true; await api('POST', '/unfinished/delete', { id: x.id }).catch(() => {}); renderUnfinished(); renderDisk(); });
+    btns.appendChild(del);
+    row.appendChild(btns);
+    box.appendChild(row);
+  }
+}
 $('clear-cache').addEventListener('click', async () => { await kd.clearFolder('cache'); renderSettings(); });
 $('change-projects').addEventListener('click', async () => { await kd.chooseFolder('projects'); renderSettings(); });
 $('clear-projects').addEventListener('click', async () => { await kd.clearFolder('projects'); renderSettings(); });

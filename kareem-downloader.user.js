@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         K Downloader
 // @namespace    https://github.com/KareemTokka0/k-downloader
-// @version      3.0.0
+// @version      3.0.1
 // @description  ⚡ Kareem Downloader Tool: save videos up to 4K 🎬 or audio as MP3 🎧 from YouTube, Facebook, Instagram, TikTok & more 🌍 No ads, no tracking 🔒
 // @author       Kareem Waheed
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IksgRG93bmxvYWRlciI+PHJlY3Qgd2lkdGg9IjEwMCIgaGVpZ2h0PSIxMDAiIHJ4PSIyMiIgZmlsbD0iIzA3MzgyQiIvPjxnIGZpbGw9IiMzQkYwQTAiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE2LjM0IDE2LjM0KSBzY2FsZSguNjYpIj48cG9seWdvbiBwb2ludHM9IjgsOCAzMCw4IDMwLDQyIDU4LDggODYsOCAzMCw3MiAzMCw5MiA4LDkyIi8+PHBvbHlnb24gcG9pbnRzPSI1OCw1MCA3OCw1MCA3OCw2NiA5NCw2NiA2OCw5NCA0Miw2NiA1OCw2NiIvPjwvZz48L3N2Zz4=
@@ -805,7 +805,7 @@
       notice.hidden = true;
       const key = optionKey(option);
       try {
-        await api('POST', '/download', { url, title: info.title, option, videoId: info.id, key, force });
+        await api('POST', '/download', { url, title: info.title, option, videoId: info.id, key, force, ask: true });
         await pollJobs();
         startPolling();
         // The row may be far down the list, and progress and notices appear at the top.

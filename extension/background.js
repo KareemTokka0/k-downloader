@@ -94,7 +94,8 @@ async function optionFor(url, name, referer, expect) {
 async function send(url, name, referer, expect) {
   const { body } = await optionFor(url, name, referer, expect);
   try {
-    const job = await helper('/download', body);
+    // A download the user started in Chrome: the helper may ask where to save it (Settings > Ask where to save).
+    const job = await helper('/download', { ...body, ask: true });
     await remember({ at: Date.now(), url, title: name || url, label: job.label, ok: true });
     return job;
   } catch (e) {

@@ -28,6 +28,10 @@ jobs:
         shell: cmd
         run: bin\node.exe tests\preflight.js --quick
 
+      - name: Unfinished downloads (next to the file, space check, cleanup, Save-as)
+        shell: cmd
+        run: bin\node.exe tests\partials-test.js
+
       - name: Build installer
         shell: cmd
         env:

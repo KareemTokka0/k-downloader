@@ -141,3 +141,8 @@ textarea { width: 100%; min-height: 220px; padding: 10px 12px; border: 1px solid
 .job-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
 .bar { height: 5px; margin: 6px 0 4px; overflow: hidden; border-radius: 3px; background: #33363c; }
 .fill { height: 100%; background: var(--green); transition: width .3s; }
+
+/* Unfinished downloads (Settings) */
+.unf-list { display: grid; gap: 6px; margin-top: 10px; }
+.unf-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, .04); font-size: 13px; }
+.unf-row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

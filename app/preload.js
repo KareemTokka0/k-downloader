@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('kd', {
   settings: () => ipcRenderer.invoke('kd:settings'),
   setStartup: (on) => ipcRenderer.invoke('kd:setStartup', on),
   chooseFolder: (which) => ipcRenderer.invoke('kd:chooseFolder', which || 'out'),
+  setOption: (key, value) => ipcRenderer.invoke('kd:setOption', key, value),
   clearFolder: (which) => ipcRenderer.invoke('kd:clearFolder', which),
   openPath: (p) => ipcRenderer.invoke('kd:openPath', p),
   showItem: (p) => ipcRenderer.invoke('kd:showItem', p),

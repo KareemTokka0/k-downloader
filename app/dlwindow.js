@@ -17,11 +17,32 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
     return /^ar\b/i.test(app.getLocale() || '') ? 'ar' : 'en';
   };
 
+  // Windows does not let an app hidden in the tray take the focus: a window it opens lands behind the browser (Karim
+  // saw nothing in 3.14.1 and 3.14.2). So the window is put on top of everything for a few seconds, raised and its
+  // taskbar button flashes. A Save-as window stays on top until it is answered.
+  function front(entry) {
+    const { win } = entry;
+    if (win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.show();
+    win.moveTop();
+    try { app.focus({ steal: true }); } catch { /* older Electron */ }
+    win.focus();
+    win.flashFrame(true);
+    clearTimeout(entry.topTimer);
+    entry.topTimer = setTimeout(() => {
+      if (win.isDestroyed()) return;
+      win.flashFrame(false);
+      win.setAlwaysOnTop(Boolean(entry.answer), 'pop-up-menu');
+    }, 4000);
+  }
+
   function open(id, params, answer) {
     const known = wins.get(id);
     if (known && !known.win.isDestroyed()) {
-      if (known.win.isMinimized()) known.win.restore();
-      known.win.show(); known.win.focus();
+      if (answer && !known.answer) { known.answer = answer; if (params) known.params = params; }
+      front(known);
       return known;
     }
     const win = new BrowserWindow({
@@ -34,7 +55,8 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
     const entry = { win, params: params || { id }, answer };
     wins.set(id, entry);
     win.loadFile(path.join(__dirname, 'ui', 'dl.html'), { query: { id } });
-    win.once('ready-to-show', () => { win.show(); win.focus(); });
+    win.once('ready-to-show', () => front(entry));
+    win.on('focus', () => win.flashFrame(false));
     // Closing the window before answering is Cancel, like closing a Save-as box.
     win.on('closed', () => {
       wins.delete(id);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.14.3 (2026-12-10)
+- **The download window comes to the front.** When K Downloader sits hidden in the tray, Windows kept the window it
+  opened behind the browser, so nothing seemed to happen. The window now goes on top of everything for a few
+  seconds (the Save-as window until it is answered) and its taskbar button flashes.
+
 ## 3.14.2 (2026-12-10)
 - **Downloads manager window** (tray menu, Settings, or "Manager" above the Downloads list): every download in one
   list with name, size, progress, speed, time left, status and folder; filters by category (Video, Music,

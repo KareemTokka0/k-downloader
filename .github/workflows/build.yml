@@ -50,6 +50,9 @@ jobs:
           $sha = (Get-FileHash "out\$name" -Algorithm SHA256).Hash.ToLower()
           @{ version = $version; file = $name; sha256 = $sha; date = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json | Set-Content out\latest.json -Encoding ascii
           Copy-Item bin\versions.json out\tool-versions.json
+          # Checksums of every installed file, so K Guard (same maker) recognises the official K Downloader files.
+          bin\node.exe tools\hash-files.js "$env:LOCALAPPDATA\K Downloader\build\dist\win-unpacked" out\files.json $version
+          if ($LASTEXITCODE -ne 0) { throw 'files.json failed' }
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Publish release

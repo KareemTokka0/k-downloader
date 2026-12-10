@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.13.1 (2026-12-10)
+- Every release publishes `files.json`: the SHA-256 of every installed file. K Guard (same maker) uses it and
+  the release's `latest.json` to recognise the official K Downloader (installer, updates, engine tools, browser
+  extension) and stays out of its way, without trusting names or folders.
+
 ## 3.13.0 (2026-12-10)
 - **Unfinished downloads no longer fill C:.** Parts are written into a hidden `.kd-partial` folder next to the
   file, on the drive it is saved to (not in the cache on C:), and moved into place without a cross-drive copy.

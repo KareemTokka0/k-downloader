@@ -24,7 +24,15 @@ const sha256 = (file) => new Promise((resolve, reject) => {
 
 module.exports = function createUpdater({ getSource, dataDir, onChange }) {
   const dir = path.join(dataDir, 'updates');
-  const state = { checking: false, lastCheck: 0, available: null, ready: '', error: '', source: '' };
+  const state = { checking: false, lastCheck: 0, available: null, ready: '', error: '', source: '', progress: null, failed: '' };
+  // An update that was started but did not install (Windows or K Guard blocked the installer): say so after the
+  // app comes back on the old version, instead of silently staying on it.
+  const MARK = path.join(dir, 'installing.json');
+  try {
+    const m = JSON.parse(fs.readFileSync(MARK, 'utf8'));
+    if (m.version && newer(m.version, app.getVersion())) state.failed = m.version;
+    fs.rmSync(MARK, { force: true });
+  } catch { /* no update was started */ }
   const emit = () => onChange({ ...state, current: app.getVersion() });
 
   async function readLatest(source) {
@@ -40,7 +48,22 @@ module.exports = function createUpdater({ getSource, dataDir, onChange }) {
     if (/^https?:\/\//i.test(source)) {
       const res = await fetch(`${source.replace(/\/$/, '')}/${encodeURIComponent(name)}`, { signal: AbortSignal.timeout(20 * 60 * 1000) });
       if (!res.ok || !res.body) throw new Error(`download: HTTP ${res.status}`);
-      await fs.promises.writeFile(target, res.body);
+      // Streamed with progress, so the window shows "Downloading 120 / 268 MB" instead of a long "Checking...".
+      const total = Number(res.headers.get('content-length')) || 0;
+      state.progress = { done: 0, total };
+      emit();
+      const out = fs.createWriteStream(target);
+      let last = 0;
+      try {
+        for await (const chunk of res.body) {
+          if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+          state.progress.done += chunk.length;
+          if (Date.now() - last > 500) { last = Date.now(); emit(); }
+        }
+      } finally {
+        await new Promise((r) => out.end(r));
+        state.progress = null;
+      }
     } else {
       await fs.promises.copyFile(path.join(source, name), target);
     }
@@ -86,6 +109,11 @@ module.exports = function createUpdater({ getSource, dataDir, onChange }) {
   function install() {
     if (!state.ready || !fs.existsSync(state.ready)) return false;
     const exe = process.execPath;
+    try { fs.writeFileSync(MARK, JSON.stringify({ version: state.available && state.available.version, time: Date.now() })); } catch { /* best effort */ }
+    // Close every program of ours still running from the install folder (the download helper that Claude Code's
+    // MCP server starts, its yt-dlp/aria2/ffmpeg children). They hold files the installer must replace; on 10 Dec
+    // five of them made the silent installer hang and the app never came back.
+    require('./own-processes').stop(path.dirname(exe));
     const script = `ping -n 3 127.0.0.1 >nul & "${state.ready}" /S & ping -n 2 127.0.0.1 >nul & start "" "${exe}"`;
     spawn('cmd.exe', ['/c', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     return true;

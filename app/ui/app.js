@@ -606,7 +606,10 @@ function drawUpdate(st) {
   $('upd-auto').checked = Boolean(st.autoInstall);
   $('upd-install').hidden = !st.ready;
   const when = st.lastCheck ? ` · checked ${new Date(st.lastCheck).toLocaleString('en-GB')}` : '';
-  $('upd-note').textContent = st.checking ? 'Checking...' : st.error ? `${st.error}${when}` : st.ready ? `Version ${st.available.version} is downloaded and ready. It installs at the next sign-in, or press Install update.` : st.source ? `You have the latest version (${st.current})${when}` : `Version ${st.current}. Set the update source below to get new versions automatically.`;
+  const mb = (n) => Math.round(n / 1048576);
+  const p = st.progress;
+  const failed = st.failed && !st.checking ? `Version ${st.failed} did not install: Windows or K Guard blocked the installer. K Guard checks official versions and allows them within 2 minutes; press Install update again. ` : '';
+  $('upd-note').textContent = failed + (p ? `Downloading version ${st.available ? st.available.version : ''}: ${mb(p.done)}${p.total ? ` / ${mb(p.total)} MB (${Math.floor(p.done / p.total * 100)}%)` : ' MB'}` : st.checking ? 'Checking...' : st.error ? `${st.error}${when}` : st.ready ? `Version ${st.available.version} is downloaded and ready. It installs at the next sign-in, or press Install update.` : st.source ? `You have the latest version (${st.current})${when}` : `Version ${st.current}. Set the update source below to get new versions automatically.`);
 }
 $('upd-check').addEventListener('click', async () => drawUpdate(await kd.update('check')));
 $('upd-save').addEventListener('click', async () => drawUpdate(await kd.update('setSource', $('upd-source').value)));

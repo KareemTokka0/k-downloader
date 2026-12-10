@@ -146,3 +146,18 @@ textarea { width: 100%; min-height: 220px; padding: 10px 12px; border: 1px solid
 .unf-list { display: grid; gap: 6px; margin-top: 10px; }
 .unf-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, .04); font-size: 13px; }
 .unf-row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* Layout helpers. The page's Content-Security-Policy (style-src 'self') ignores style="" attributes, so every
+   style lives here; tests/preflight.js fails the build if an inline style comes back. */
+.grow { flex: 1; }
+.mt18 { margin-top: 18px; }
+.maxw220 { max-width: 220px; }
+.nowrap { white-space: nowrap; }
+.setting.stack { flex-direction: column; align-items: stretch; }
+.setting-head { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
+.setting-line { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.field { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--line2); border-radius: 8px; background: #0f1012; color: #fff; }
+.field::placeholder { color: #6b7280; }
+.field:focus { outline: 2px solid #4ade80; outline-offset: 1px; }
+.mono { font: 12px Consolas, monospace; }
+input[type=text], input[type=search] { color: #fff; }

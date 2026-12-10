@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.13.2 (2026-12-10)
+- Settings: the update-source box and nine other spots lost their look (white box, unreadable text) because the
+  page's security policy ignores inline styles. All styles moved to app.css; the build now fails if one returns.
+- App updates: the update downloads with progress ("Downloading 120 / 268 MB") instead of a long "Checking...",
+  and if the installer was blocked the app says so after it comes back instead of silently staying on the old version.
+- Installing an update first closes K Downloader's own background programs (the download helper Claude Code
+  starts, yt-dlp, aria2): they held files and made the silent installer hang, so the app never came back.
+
 ## 3.13.1 (2026-12-10)
 - Every release publishes `files.json`: the SHA-256 of every installed file. K Guard (same maker) uses it and
   the release's `latest.json` to recognise the official K Downloader (installer, updates, engine tools, browser

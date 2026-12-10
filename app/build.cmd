@@ -4,20 +4,24 @@ setlocal
 set "SRC=%~dp0"
 set "ROOT=%SRC%.."
 set "BUILD=%LOCALAPPDATA%\K Downloader\build"
+rem Node for build steps: the official install when present. Controlled Folder Access allows it to write into this
+rem (protected) folder; the copy in bin\ is for the app itself and is not on the allowed list.
+set "NODE=%ROOT%\bin\node.exe"
+if exist "%ProgramFiles%\nodejs\node.exe" set "NODE=%ProgramFiles%\nodejs\node.exe"
 
 echo Building in "%BUILD%" (kept out of the cloud-synced folder).
 rem Nothing ships unless the preflight passes: syntax, search modules, and a real helper doing real downloads.
 if not "%KD_SKIP_TESTS%"=="1" (
   echo Running preflight tests...
-  "%ROOT%\bin\node.exe" "%ROOT%\tests\preflight.js" || goto :fail
-  "%ROOT%\bin\node.exe" "%ROOT%\tests\partials-test.js" || goto :fail
+  "%NODE%" "%ROOT%\tests\preflight.js" || goto :fail
+  "%NODE%" "%ROOT%\tests\partials-test.js" || goto :fail
 )
 if not exist "%BUILD%" mkdir "%BUILD%"
 robocopy "%SRC%." "%BUILD%" /MIR /XD node_modules dist payload /XF build.cmd /NFL /NDL /NJH /NJS >nul
 robocopy "%ROOT%\helper" "%BUILD%\payload\helper" /MIR /NFL /NDL /NJH /NJS >nul
 robocopy "%ROOT%\bin" "%BUILD%\payload\bin" /MIR /NFL /NDL /NJH /NJS >nul
 robocopy "%ROOT%\assets" "%BUILD%\payload\assets" /MIR /NFL /NDL /NJH /NJS >nul
-"%ROOT%\bin\node.exe" "%ROOT%\helper\make-content.js" || goto :fail
+"%NODE%" "%ROOT%\helper\make-content.js" || goto :fail
 robocopy "%ROOT%\extension" "%BUILD%\payload\extension" /MIR /NFL /NDL /NJH /NJS >nul
 copy /Y "%ROOT%\kareem-downloader.user.js" "%BUILD%\payload\" >nul
 copy /Y "%ROOT%\README.md" "%BUILD%\payload\" >nul
@@ -32,7 +36,7 @@ echo Packaging...
 rem The extension's Web Store id (extension\store-id.txt) turns the installer's browser checkboxes on.
 set "KD_EXT_ID="
 if exist "%ROOT%\extension\store-id.txt" set /p KD_EXT_ID=<"%ROOT%\extension\store-id.txt"
-"%ROOT%\bin\node.exe" "%SRC%extid.js" "%SRC%installer.nsh" "%BUILD%\installer.nsh" "%KD_EXT_ID%" || goto :fail
+"%NODE%" "%SRC%extid.js" "%SRC%installer.nsh" "%BUILD%\installer.nsh" "%KD_EXT_ID%" || goto :fail
 rem Store package: the extension folder as a zip, ready to upload.
 if not exist "%ROOT%\extension-store" mkdir "%ROOT%\extension-store"
 powershell -NoProfile -Command "Compress-Archive -Path '%ROOT%\extension\*' -DestinationPath '%ROOT%\extension-store\k-downloader-extension.zip' -Force" >nul

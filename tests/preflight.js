@@ -23,7 +23,7 @@ const ok = (name, pass, detail = '') => { if (!pass) fails += 1; console.log(`${
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function syntax() {
-  const files = ['helper/server.js', 'helper/mcp.js', 'helper/images.js', 'helper/videos.js', 'helper/translate.js', 'helper/make-content.js', 'app/main.js', 'app/browser.js', 'app/scraper.js', 'app/updater.js', 'app/preload.js', 'app/ui/app.js', 'app/latest.js', 'app/extid.js', 'kareem-downloader.user.js', 'extension/background.js', 'extension/popup.js'];
+  const files = ['helper/server.js', 'helper/mcp.js', 'helper/images.js', 'helper/videos.js', 'helper/translate.js', 'helper/make-content.js', 'app/main.js', 'app/browser.js', 'app/scraper.js', 'app/updater.js', 'app/own-processes.js', 'app/preload.js', 'app/ui/app.js', 'app/latest.js', 'app/extid.js', 'kareem-downloader.user.js', 'extension/background.js', 'extension/popup.js'];
   for (const f of files) {
     const p = path.join(ROOT, f);
     if (!fs.existsSync(p)) { ok(`syntax ${f}`, false, 'missing'); continue; }
@@ -32,6 +32,11 @@ function syntax() {
   }
   try { JSON.parse(fs.readFileSync(path.join(ROOT, 'app', 'package.json'), 'utf8')); ok('app/package.json parses', true); } catch (e) { ok('app/package.json parses', false, e.message); }
   try { JSON.parse(fs.readFileSync(path.join(ROOT, 'extension', 'manifest.json'), 'utf8')); ok('extension/manifest.json parses', true); } catch (e) { ok('extension/manifest.json parses', false, e.message); }
+  // The app page's CSP is style-src 'self': a style="" attribute is silently ignored (the update-source box came
+  // out white on white in 3.12/3.13). Styles belong in app.css.
+  const ui = fs.readFileSync(path.join(ROOT, 'app', 'ui', 'index.html'), 'utf8') + fs.readFileSync(path.join(ROOT, 'app', 'ui', 'app.js'), 'utf8');
+  const inline = ui.match(/style="[^"]*"/g) || [];
+  ok('app UI has no inline styles (CSP ignores them)', inline.length === 0, inline.slice(0, 3).join(' | '));
 }
 
 async function units() {

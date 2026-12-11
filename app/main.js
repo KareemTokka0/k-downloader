@@ -2,7 +2,7 @@
 // K Downloader desktop app: a tray icon, a window, and the helper running as a child process.
 // The renderer never touches the network itself; every helper call goes through here with the pairing code.
 
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage, clipboard, Notification, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, nativeImage, clipboard, Notification, screen, powerMonitor } = require('electron');
 const { spawn, execFile } = require('child_process');
 const http = require('http');
 const fs = require('fs');
@@ -138,7 +138,7 @@ function api(method, route, body) {
   return new Promise((resolve) => {
     const data = body ? JSON.stringify(body) : null;
     const req = http.request({
-      host: '127.0.0.1', port: PORT, path: route, method, timeout: route.startsWith('/images/search') ? 240000 : 70000,
+      host: '127.0.0.1', port: PORT, path: route, method, timeout: route.startsWith('/images/search') || route === '/grab' ? 240000 : 70000,
       headers: { 'Content-Type': 'application/json', 'X-KD-Token': token(), 'X-KD-Paths': '1', ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) },
     }, (res) => {
       const chunks = [];
@@ -353,6 +353,8 @@ const askSave = (p) => downloadWindows.ask(p);
 // The downloads manager (every download, the queue, category folders, the scheduler): app/manager.js.
 const manager = require('./manager.js')({ api, getSettings: () => settings, saveSettings, icon: ICON, showDownload: (id) => downloadWindows.show(id), log: (t) => logLine(t) });
 ipcMain.handle('kd:manager', () => manager.show());
+// Gaming mode: a full-screen game slows or pauses the downloads (app/gaming.js). Started once the helper is up.
+const gaming = require('./gaming.js').createGaming({ api, log: (t) => logLine(t) });
 
 // A copied download link offers itself in a small popup: app/clipwatch.js. A file opens the download window (name,
 // size, folder) even when "Ask where to save" is off; a video page opens the app on it to pick a quality.
@@ -438,6 +440,18 @@ function notify(title, body) {
 // Says so, starts the installer, and quits so it can replace the files; the installer starts the app again, hidden
 // when it was hidden. When Windows refuses to start the installer the app stays and the Settings page says why.
 let installing = false;
+// Something is downloading, asking where to save, or waiting its turn in a queue that runs. No answer from the helper
+// counts as busy: an update never risks a download.
+async function downloadsBusy() {
+  const [j, q] = await Promise.all([api('GET', '/jobs'), api('GET', '/queue')]);
+  if (j.status !== 200 || !j.data || q.status !== 200 || !q.data) return true;
+  const running = new Set((q.data.queues || [{ id: 'main', running: q.data.running }]).filter((x) => x.running).map((x) => x.id));
+  const busy = (j.data.jobs || []).some((x) => ['running', 'asking'].includes(x.status)
+    || (x.status === 'queued' && (!x.later || running.has(x.queue || 'main'))));
+  if (busy) logLine('update waits: downloads are running');
+  return busy;
+}
+
 async function installUpdate({ hidden } = {}) {
   const st = updater && updater.state();
   if (installing || !st || !st.ready) return false;
@@ -491,6 +505,9 @@ if (!app.requestSingleInstanceLock()) {
     await stopForeignHelpers();
     if (!(await health())) startHelper();
     watchHelper();
+    gaming.start();
+    // Back from sleep: downloads waiting to retry a lost connection try again now, not minutes later.
+    powerMonitor.on('resume', () => { logLine('resume from sleep'); setTimeout(() => api('POST', '/queue/wake', {}), 5000); });
     updater = createUpdater({ getSource: () => settings.updateSource, dataDir: DATA, log: logLine, onChange: (st) => { if (win && !win.isDestroyed()) win.webContents.send('kd:update', { ...st, autoInstall: settings.autoInstall }); if (tray) createTrayMenu(); } });
     const updated = updater.updated();
     if (updated) {
@@ -504,14 +521,22 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     clipWatch.start();
     // At sign-in the app is hidden, so an installer already checked and waiting can run before anyone notices.
+    // Never while something downloads: after a crash the app also starts hidden, with the queue coming back.
     if (START_HIDDEN && settings.autoInstall) {
       await updater.check();
-      if (updater.state().ready && (await installUpdate({ hidden: true }))) return;
+      if (updater.state().ready && !(await downloadsBusy()) && (await installUpdate({ hidden: true }))) return;
     }
     updater.schedule();
+    // A waiting update installs by itself once nothing downloads and the window is closed (checked every 10 minutes).
+    setInterval(async () => {
+      if (!settings.autoInstall || !updater.state().ready || (win && !win.isDestroyed() && win.isVisible())) return;
+      if (await downloadsBusy()) return;
+      await installUpdate({ hidden: true });
+    }, 10 * 60 * 1000);
   });
   app.on('before-quit', () => {
     quitting = true;
+    gaming.stop();
     if (helper) helper.kill();
   });
   app.on('window-all-closed', () => { /* stays in the tray */ });

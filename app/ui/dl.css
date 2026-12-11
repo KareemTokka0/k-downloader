@@ -57,3 +57,21 @@ select.field { padding: 4px 8px; }
 #buttons { flex-wrap: wrap; justify-content: flex-end; }
 #qsel { width: auto; max-width: 170px; }
 #qname { width: 150px; }
+/* K4: the optional checksum, folded by default. */
+.ck { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.ck summary { padding: 6px 10px; cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 600; user-select: none; }
+.ck[open] summary { color: var(--text); }
+.ck-row { padding: 0 10px; }
+.ck #ck-algo { width: auto; flex: none; }
+.ck .note { margin: 4px 10px 8px; }
+.mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; direction: ltr; unicode-bidi: normal; }
+.small-note { margin-top: 6px; min-height: 0; font-size: 12px; }
+/* K7: a dead link gets a fresh address pasted here. K4/K5/K6: what happened after the download. */
+.expired { margin-top: 10px; padding: 8px 10px; border: 1px solid #7c5a10; border-radius: 8px; background: #2a2210; }
+.expired > .note { margin-top: 0; }
+.checks { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.checks .ln { display: flex; gap: 8px; align-items: baseline; }
+.checks .ln .k { flex: none; min-width: 64px; color: var(--muted); font-size: 12px; }
+.checks .ln .v { min-width: 0; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.checks .ok { color: #86efac; } .checks .bad { color: var(--red); font-weight: 600; } .checks .wait { color: var(--muted); }
+.checks .link { margin-inline-start: 6px; }

@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.15.0 (2026-12-11)
+- **Left alone for days.** A lost connection (Wi-Fi gone, line down, the PC slept) is waited out for up to a day,
+  trying again after 10 s, 30 s, 1, 2, then every 5 minutes; waking from sleep tries at once. An update that is
+  ready never installs while something downloads: it waits until the queues are idle and the window is closed.
+- **Site Grabber.** Downloads → Grab from site…: every file of the types you pick from a page or site (depth 0–3,
+  same site only, at most N files), shown first with checkboxes.
+- **Batch pattern** like IDM: `file[001-100].jpg`, letters, several ranges, with a live count.
+- **Check the file:** an optional SHA-256 / MD5 in the download window, compared when it is done (“Matches 100%” or
+  “Different: damaged or tampered with”).
+- **Scan after download:** Windows Defender scans every finished file (“Clean”, or “Virus found and quarantined”);
+  each result is written to scans.log. Can be switched off.
+- **Auto-extract** archives into a folder beside them, per category; deleting the archive afterwards is optional
+  (off by default, and it goes to the Recycle Bin).
+- **Refresh link:** when a file-host link expires in the middle, paste the new one and the download continues from
+  its parts if the size is the same.
+- **Speed by time of day** (for example slower 09:00–17:00) and **gaming mode** (a full-screen game slows or pauses
+  the downloads; they go on when it ends).
+- **Sounds** when a file is done, fails, or a queue is done (each can be switched off).
+- **Weekdays** for each queue's scheduler; **search** in the downloads manager and in History.
+
 ## 3.14.6 (2026-12-10)
 - **A copied download link is offered again.** With Electron 45 the clipboard text arrives a moment later, and the
   clipboard watcher never saw it, so no popup appeared. It now waits for the text.

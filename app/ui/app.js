@@ -566,8 +566,10 @@ async function renderHistory() {
   let entries;
   try { entries = (await api('GET', '/history')).entries; } catch (err) { return box.replaceChildren(h('div', { class: 'state' }, errorText(err))); }
   const draw = () => {
-    const q = $('search').value.trim().toLowerCase();
-    const shown = entries.filter((e) => !q || e.title.toLowerCase().includes(q)).slice(0, 200);
+    // K11: every word typed has to be in the name, the link, the file's path or its label.
+    const words = $('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hay = (e) => [e.title, e.url, e.file, e.label].filter(Boolean).join(' ').toLowerCase();
+    const shown = entries.filter((e) => words.every((w) => hay(e).includes(w))).slice(0, 200);
     if (!shown.length) return box.replaceChildren(h('div', { class: 'state' }, entries.length ? 'No results.' : 'No downloads yet.'));
     box.replaceChildren(...shown.map((e) => h('div', { class: 'hrow' },
       h('div', { style: 'min-width:0' }, h('div', { class: 'job-title', title: e.file || e.title, dir: 'auto' }, e.title),

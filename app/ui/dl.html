@@ -41,6 +41,18 @@
       <button id="dup-open" class="btn" type="button" data-t="dupOpen"></button>
     </div>
   </div>
+  <details id="ck" class="ck" hidden>
+    <summary data-t="ckTitle"></summary>
+    <div class="row ck-row">
+      <select id="ck-algo" class="field" title="SHA-256 / MD5">
+        <option value="" data-t="ckAuto"></option>
+        <option value="sha256">SHA-256</option>
+        <option value="md5">MD5</option>
+      </select>
+      <input id="ck-value" class="field grow mono" spellcheck="false" autocomplete="off" maxlength="200">
+    </div>
+    <div id="ck-note" class="note small-note muted" data-t="ckHelp"></div>
+  </details>
 </section>
 
 <section id="progress" hidden>
@@ -52,6 +64,15 @@
     <div><span class="muted" data-t="left"></span> <b id="eta"></b></div>
   </div>
   <div id="error" class="note err" hidden></div>
+  <div id="expired" class="expired" hidden>
+    <div class="note" data-t="expiredText"></div>
+    <div class="row">
+      <input id="new-url" class="field grow" spellcheck="false" autocomplete="off" dir="ltr">
+      <button id="new-url-go" class="btn primary" type="button" data-t="refreshLink"></button>
+    </div>
+    <div id="new-url-note" class="note small-note" hidden></div>
+  </div>
+  <div id="checks" class="checks" hidden></div>
   <div class="row where-row">
     <div id="where" class="muted path grow"></div>
     <button id="change" class="btn" type="button" data-t="browse" hidden></button>

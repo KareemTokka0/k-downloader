@@ -22,13 +22,37 @@ const T = {
     limitAsk: (n) => `Speed limit for "${n}" in KB/s (0 = no limit):`, ok: 'OK', cancel: 'Cancel',
     catFolders: 'Save folder per category', catHelp: 'Files caught from the browser or copied links go to their category\'s folder (outside projects). Empty = the usual Downloads folder.',
     change: 'Change', clear: 'Clear', usual: 'The usual folder',
-    scheduler: 'Scheduler', startAt: 'Start the queue every day at', whenDone: 'When the queue is done:',
+    scheduler: 'Scheduler', whenDone: 'When the queue is done:',
     after: { nothing: 'Do nothing', sleep: 'Put the PC to sleep', shutdown: 'Shut down the PC (1 minute warning)' },
     afterHelp: 'Shut down waits one minute; cancel it from the K Downloader tray icon.',
     import: 'Import list', export: 'Export list', imported: (n) => `${n} links added to the queue.`, exported: (n) => `${n} links saved.`,
     more: 'More', notifyDone: 'Show a notice when a download finishes', proxy: 'Proxy for downloads (empty = none):', save: 'Save',
     proxyHelp: 'For example http://127.0.0.1:8080 or socks5://127.0.0.1:1080. Used by new downloads.', proxyBad: 'The proxy must look like http://host:port or socks5://host:port.', proxySaved: 'Saved. New downloads use it.',
     bar: (q) => `Queue: ${q.running ? 'running' : 'stopped'} · ${q.waiting} waiting · ${q.active} downloading · ${q.speed}/s · at once: ${q.max}`,
+    search: 'Search name, link or folder', noMatch: (s) => `Nothing matches "${s}".`,
+    grab: 'Grab from site…', pattern: 'Batch pattern…', close: 'Close', add: 'Add', toQueue: 'Queue', startNowBox: 'Start right away',
+    grabTitle: 'Grab files from a site', grabHelp: 'Paste a page address: K Downloader reads its links (and the pages it links to, up to the depth) and lists the files. You pick which ones to download.',
+    depth: 'Depth', depthN: (n) => (n === 0 ? '0 · this page only' : `${n} · pages ${n} link${n > 1 ? 's' : ''} away`), maxFiles: 'Max files', sameDomain: 'Same site only',
+    types: 'Types:', extPlace: 'other: ext ext', allTypes: 'none ticked = all file types',
+    tcat: { video: 'Video', music: 'Music', images: 'Pictures', programs: 'Programs', compressed: 'Compressed', documents: 'Documents' },
+    findLinks: 'Find files', finding: 'Reading the pages… (a big site takes a minute)', found: (n, p) => `${n} files on ${p} page${p === 1 ? '' : 's'}.`,
+    noLinks: 'No files of these types on this page. Try a bigger depth or other types.', grabFailed: (e) => `Could not read the site: ${e}`,
+    urlBad: 'Paste a web address that starts with http:// or https://.', chosen: (a, b) => `${a} of ${b} chosen`, addChosen: 'Add chosen',
+    added: (n) => `${n} downloads added.`, addFailed: (e) => `Could not add them: ${e}`,
+    patTitle: 'Batch download from a pattern', patHelp: 'Put a range in brackets where the link changes: [001-100] keeps the zeros, [1-20] or [a-z]. Several ranges multiply. Up to 1000 links.',
+    patCount: (n) => `${n} links`, patFirst: 'first', patLast: 'last', patNone: 'Write a link with a range in brackets, like file[01-10].jpg.', patTooMany: 'Too many links: the most is 1000.', patBad: (e) => `This pattern does not work: ${e}`,
+    startAt: 'Start the queue at', daysHelp: 'Days it starts on. None ticked = every day.',
+    days: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    speedRules: 'Speed by time of day', speedRulesHelp: 'Between these hours this limit replaces the speed limit above (0 = no limit).',
+    from: 'from', to: 'to', addRule: '+ Add a time', noRules: 'No times set: the speed limit above applies all day.', removeRule: 'Remove',
+    nowLimit: (v) => `Now: ${v ? `${v} KB/s` : 'no limit'}`,
+    gaming: 'Gaming mode', gamingOn: 'When a game or a full-screen app is in front', gamingLimit: 'Slow downloads to', gamingPause: 'Pause downloads until it closes',
+    gamingActive: 'A game is running now: gaming mode is on.', gamingIdle: 'No game right now.',
+    safety: 'After a download', scanAfter: 'Scan each finished file with Windows Defender', scanHelp: 'A file with a virus is quarantined by Defender, and the list says so.',
+    extractIn: 'Extract archives (zip, rar, 7z) by themselves, in:', extractDelete: 'Delete the archive after extracting',
+    sounds: 'Sounds', soundDone: 'A download finished', soundFailed: 'A download failed', soundQueue: 'The queue finished',
+    mk: { verifyOk: 'Matches', verifyBad: 'Differs', verifyRun: 'Checking', scanClean: 'Clean', scanInfected: 'Virus', scanRun: 'Scanning', expired: 'Link expired', extracted: 'Extracted' },
+    mkTitle: { verifyOk: 'The file matches its SHA-256 / MD5 code 100%', verifyBad: 'Different from its code: the file is damaged or tampered with', scanClean: 'Windows Defender: clean', scanInfected: 'Windows Defender found a virus and quarantined it', expired: 'The site\'s link expired: open the download window and paste a fresh link' },
   },
   ar: {
     other: 'English', resume: 'كمّل', pause: 'إيقاف مؤقت', delete: 'مسح', moveUp: 'لفوق', moveDown: 'لتحت',
@@ -49,13 +73,37 @@ const T = {
     limitAsk: (n) => `حد السرعة لـ "${n}" بالكيلوبايت في الثانية (0 = من غير حد):`, ok: 'تمام', cancel: 'إلغاء',
     catFolders: 'فولدر لكل تصنيف', catHelp: 'الملفات اللي بتتمسك من المتصفح أو الروابط المنسوخة بتروح فولدر تصنيفها (برّه المشاريع). فاضي = فولدر التحميلات العادي.',
     change: 'غيّر', clear: 'امسح', usual: 'الفولدر العادي',
-    scheduler: 'الجدولة', startAt: 'شغّل الطابور كل يوم الساعة', whenDone: 'لما الطابور يخلص:',
+    scheduler: 'الجدولة', whenDone: 'لما الطابور يخلص:',
     after: { nothing: 'ولا حاجة', sleep: 'نيّم الجهاز', shutdown: 'اقفل الجهاز (بعد دقيقة تنبيه)' },
     afterHelp: 'قفل الجهاز بيستنى دقيقة، وتقدر تلغيه من أيقونة K Downloader جنب الساعة.',
     import: 'استيراد قايمة', export: 'تصدير القايمة', imported: (n) => `اتضاف ${n} رابط للطابور.`, exported: (n) => `اتحفظ ${n} رابط.`,
     more: 'حاجات تانية', notifyDone: 'إشعار لما تحميل يخلص', proxy: 'بروكسي للتحميل (فاضي = من غير):', save: 'احفظ',
     proxyHelp: 'زي http://127.0.0.1:8080 أو socks5://127.0.0.1:1080. بيتطبّق على التحميلات الجديدة.', proxyBad: 'البروكسي لازم يكون زي http://host:port أو socks5://host:port.', proxySaved: 'اتحفظ. التحميلات الجديدة هتستخدمه.',
     bar: (q) => `الطابور: ${q.running ? 'شغّال' : 'واقف'} · ${q.waiting} مستني · ${q.active} بيحمّل · ${q.speed}/ث · مع بعض: ${q.max}`,
+    search: 'دوّر بالاسم أو الرابط أو الفولدر', noMatch: (s) => `مفيش حاجة فيها "${s}".`,
+    grab: 'اسحب من موقع…', pattern: 'روابط بنمط…', close: 'إغلاق', add: 'ضيف', toQueue: 'الطابور', startNowBox: 'ابدأ على طول',
+    grabTitle: 'اسحب ملفات من موقع', grabHelp: 'الصق عنوان صفحة: K Downloader بيقرا روابطها (والصفحات اللي بتشاور عليها لحد العمق اللي تختاره) ويعرض الملفات. انت تختار تحمّل أنهي.',
+    depth: 'العمق', depthN: (n) => (n === 0 ? '0 · الصفحة دي بس' : `${n} · صفحات على بعد ${n}`), maxFiles: 'أقصى عدد', sameDomain: 'نفس الموقع بس',
+    types: 'الأنواع:', extPlace: 'غيرها: ext ext', allTypes: 'لو مفيش اختيار = كل الأنواع',
+    tcat: { video: 'فيديو', music: 'صوت', images: 'صور', programs: 'برامج', compressed: 'مضغوطة', documents: 'مستندات' },
+    findLinks: 'دوّر على الملفات', finding: 'بيقرا الصفحات… (الموقع الكبير بياخد دقيقة)', found: (n, p) => `${n} ملف في ${p} صفحة.`,
+    noLinks: 'مفيش ملفات من الأنواع دي في الصفحة. جرّب عمق أكبر أو أنواع تانية.', grabFailed: (e) => `ما عرفناش نقرا الموقع: ${e}`,
+    urlBad: 'الصق عنوان بيبدأ بـ http:// أو https://.', chosen: (a, b) => `${a} من ${b} متختار`, addChosen: 'ضيف اللي اخترته',
+    added: (n) => `اتضاف ${n} تحميل.`, addFailed: (e) => `ما اتضافوش: ${e}`,
+    patTitle: 'تحميل روابط بنمط', patHelp: 'حط مدى بين قوسين مكان الجزء اللي بيتغيّر في الرابط: [001-100] بيحافظ على الأصفار، أو [1-20] أو [a-z]. أكتر من مدى بيتضربوا في بعض. لحد 1000 رابط.',
+    patCount: (n) => `${n} رابط`, patFirst: 'أول واحد', patLast: 'آخر واحد', patNone: 'اكتب رابط فيه مدى بين قوسين، زي file[01-10].jpg.', patTooMany: 'روابط كتير أوي: الحد 1000.', patBad: (e) => `النمط ده مش شغّال: ${e}`,
+    startAt: 'شغّل الطابور الساعة', daysHelp: 'الأيام اللي يشتغل فيها. لو مفيش اختيار = كل يوم.',
+    days: ['حد', 'اتنين', 'تلات', 'أربع', 'خميس', 'جمعة', 'سبت'],
+    speedRules: 'السرعة حسب الوقت', speedRulesHelp: 'في الساعات دي الحد ده بيحل محل حد السرعة اللي فوق (0 = من غير حد).',
+    from: 'من', to: 'لـ', addRule: '+ ضيف وقت', noRules: 'مفيش أوقات: حد السرعة اللي فوق شغّال طول اليوم.', removeRule: 'شيل',
+    nowLimit: (v) => `دلوقتي: ${v ? `${v} KB/s` : 'من غير حد'}`,
+    gaming: 'وضع الألعاب', gamingOn: 'لما لعبة أو برنامج شاشة كاملة يكون قدامك', gamingLimit: 'هدّي التحميل لـ', gamingPause: 'وقّف التحميل لحد ما تقفل',
+    gamingActive: 'فيه لعبة شغّالة دلوقتي: وضع الألعاب شغّال.', gamingIdle: 'مفيش لعبة دلوقتي.',
+    safety: 'بعد التحميل', scanAfter: 'افحص كل ملف يخلص بـ Windows Defender', scanHelp: 'الملف اللي فيه فيروس Defender بيحجزه، والقايمة بتقول كده.',
+    extractIn: 'فك الملفات المضغوطة (zip و rar و 7z) لوحدها، في:', extractDelete: 'امسح الملف المضغوط بعد ما يتفك',
+    sounds: 'الأصوات', soundDone: 'تحميل خلص', soundFailed: 'تحميل فشل', soundQueue: 'الطابور خلص',
+    mk: { verifyOk: 'سليم', verifyBad: 'مختلف', verifyRun: 'بيتشيك', scanClean: 'نضيف', scanInfected: 'فيروس', scanRun: 'بيتفحص', expired: 'الرابط انتهى', extracted: 'اتفك' },
+    mkTitle: { verifyOk: 'الملف مطابق لكود SHA-256 / MD5 بتاعه 100%', verifyBad: 'مختلف عن الكود — الملف بايظ أو متلاعب فيه', scanClean: 'Windows Defender: نضيف', scanInfected: 'Windows Defender لقى فيروس وحجزه', expired: 'رابط الموقع انتهى: افتح شباك التحميل والصق رابط جديد' },
   },
 };
 const CATS = ['video', 'music', 'programs', 'compressed', 'documents', 'other'];
@@ -130,17 +178,26 @@ async function refresh() {
       pct: j.status === 'done' ? 100 : Math.max(0, Math.min(100, j.percent || 0)), speed: j.status === 'running' ? j.speed : 0, eta: j.status === 'running' ? j.eta : 0,
       status, later: j.later, stage: j.stage, folder: j.file ? dirOf(j.file) : j.out || '', file: j.file || '', category: j.category || catOf(j.title),
       order: j.order || 0, at: 0, kind: j.kind, error: j.error, url: j.url || '',
+      verify: j.verify || null, scan: j.scan || null, extracted: j.extracted || null, expired: Boolean(j.expired),
     };
   });
   for (const h of r.history || []) {
     if (h.file && files.has(h.file.toLowerCase())) continue;
-    list.push({ key: `h:${h.id}`, id: h.id, job: false, name: baseName(h.file) || h.title, size: h.size || 0, pct: 100, speed: 0, eta: 0, status: h.exists === false ? 'missing' : 'done', folder: dirOf(h.file), file: h.file || '', category: catOf(h.file || h.title), order: Infinity, at: h.at || 0 });
+    list.push({ key: `h:${h.id}`, id: h.id, job: false, name: baseName(h.file) || h.title, size: h.size || 0, pct: 100, speed: 0, eta: 0, status: h.exists === false ? 'missing' : 'done', folder: dirOf(h.file), file: h.file || '', category: catOf(h.file || h.title), order: Infinity, at: h.at || 0, url: h.url || '' });
   }
   rows = list;
   draw();
 }
 
-const visible = () => rows.filter((r) => {
+// K11: the search box keeps the rows whose name, link or folder holds every word typed.
+let search = '';
+const matches = (r) => {
+  if (!search) return true;
+  const hay = `${r.name || ''} ${r.url || ''} ${r.folder || ''} ${r.file || ''}`.toLowerCase();
+  return search.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+};
+const visible = () => rows.filter((r) => matches(r) && inFilter(r));
+const inFilter = (r) => {
   if (filter === 'all') return true;
   if (CATS.includes(filter)) return r.category === filter;
   if (filter === 'unfinished') return ACTIVE.includes(r.status);
@@ -148,7 +205,7 @@ const visible = () => rows.filter((r) => {
   if (filter === 'queue') return r.later && ACTIVE.includes(r.status);
   if (filter.startsWith('q:')) return r.job && ACTIVE.includes(r.status) && r.queue === filter.slice(2);
   return true;
-});
+};
 
 function sorted(list) {
   const k = sortKey;
@@ -204,7 +261,7 @@ function drawSide() {
 function drawRows() {
   const list = sorted(visible());
   $('empty').hidden = list.length > 0 && !offline;
-  $('empty').textContent = offline ? t('offline') : t('empty');
+  $('empty').textContent = offline ? t('offline') : search ? t('noMatch', search) : t('empty');
   $('rows').replaceChildren(...list.map((r) => {
     const fill = el('i', { class: r.status === 'paused' ? 'paused' : r.status === 'error' ? 'error' : r.status === 'done' ? 'done' : '' });
     fill.style.width = `${r.pct}%`;
@@ -218,7 +275,7 @@ function drawRows() {
       ondragleave: () => tr.classList.remove('drop'),
       ondrop: (e) => { e.preventDefault(); tr.classList.remove('drop'); dropBefore(dragKey, r.key); dragKey = ''; },
     },
-    el('td', { class: 'name', title: r.error || r.name }, el('span', { class: `cat ${r.category}` }), el('b', {}, r.name)),
+    el('td', { class: 'name', title: r.error || r.name }, el('div', { class: 'nm' }, el('span', { class: `cat ${r.category}` }), el('b', {}, r.name), el('span', { class: 'marks' }, ...marks(r)))),
     el('td', {}, bytes(r.size)),
     el('td', {}, el('div', { class: 'prog' }, fill, el('span', {}, `${Math.floor(r.pct)}%`))),
     el('td', {}, r.speed ? `${bytes(r.speed)}/s` : '—'),
@@ -227,6 +284,21 @@ function drawRows() {
     el('td', { class: 'folder', title: r.folder }, r.folder));
     return tr;
   }));
+}
+
+// Small marks after the name: checksum (K4), Defender scan (K5), extracted (K6), expired link (K7).
+function marks(r) {
+  const m = (cls, k, tk) => el('span', { class: `mark ${cls}`, title: tk ? t(`mkTitle.${tk}`) : t(`mk.${k}`) }, t(`mk.${k}`));
+  const out = [];
+  if (r.verify === 'ok') out.push(m('ok', 'verifyOk', 'verifyOk'));
+  else if (r.verify === 'bad') out.push(m('bad', 'verifyBad', 'verifyBad'));
+  else if (r.verify === 'running') out.push(m('', 'verifyRun'));
+  if (r.scan === 'clean') out.push(m('ok', 'scanClean', 'scanClean'));
+  else if (r.scan === 'infected') out.push(m('bad', 'scanInfected', 'scanInfected'));
+  else if (r.scan === 'running') out.push(m('', 'scanRun'));
+  if (r.extracted && r.extracted.ok) { const x = m('ok', 'extracted'); x.title = r.extracted.dir || ''; out.push(x); }
+  if (r.expired && r.status === 'error') out.push(m('warn', 'expired', 'expired'));
+  return out;
 }
 
 function drawBar() {
@@ -243,12 +315,12 @@ function drawBar() {
   $('b-up').disabled = !can((x) => ACTIVE.includes(x.status) && x.status !== 'running');
   $('b-down').disabled = $('b-up').disabled;
   const active = rows.filter((x) => x.status === 'running');
-  $('status').textContent = t('bar', { running: queue.running, waiting: queue.waiting || 0, active: active.length, speed: bytes(active.reduce((s, x) => s + (x.speed || 0), 0)), max: queue.maxParallel || 3 });
+  if (Date.now() > flashUntil) $('status').textContent = t('bar', { running: queue.running, waiting: queue.waiting || 0, active: active.length, speed: bytes(active.reduce((s, x) => s + (x.speed || 0), 0)), max: queue.maxParallel || 3 });
 }
 
 let lastSchedQ = '';
 function draw() {
-  drawHead(); drawSide(); drawRows(); drawBar();
+  drawHead(); drawSide(); drawRows(); drawBar(); drawLive();
   if (lastSchedQ !== curQ()) { lastSchedQ = curQ(); drawSettings(); }
 }
 
@@ -358,16 +430,19 @@ async function newQueue() {
 }
 document.addEventListener('click', (e) => { if (!$('menu').contains(e.target)) $('menu').hidden = true; });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { $('menu').hidden = true; if (!$('modal').hidden) $('m-cancel').click(); }
+  if (e.key === 'Escape') { $('menu').hidden = true; if (!$('modal').hidden) $('m-cancel').click(); else { $('grab').hidden = true; $('pat').hidden = true; } }
   if (e.key === 'Enter' && !$('modal').hidden) $('m-ok').click();
-  if (e.key === 'Delete' && $('modal').hidden) remove(rows.find((x) => x.key === selected));
+  // Delete removes the selected row only from the list itself, never while typing in a box.
+  if (e.key === 'Delete' && $('modal').hidden && $('grab').hidden && $('pat').hidden && !/^(INPUT|SELECT|TEXTAREA)$/.test((e.target && e.target.tagName) || '')) remove(rows.find((x) => x.key === selected));
 });
 
 /* ---------- settings: categories and scheduler ---------- */
 
 let schedule = {};
 let prefs = {};
-function flash(text) { $('status').textContent = text; }
+// A short message in the status bar, kept for a few seconds before the queue line comes back.
+let flashUntil = 0;
+function flash(text) { flashUntil = Date.now() + 5000; $('status').textContent = text; }
 function drawSettings() {
   $('cats').replaceChildren(...CATS.map((c) => {
     const dir = (queue.categories || {})[c] || '';
@@ -384,8 +459,179 @@ function drawSettings() {
     $('s-after').replaceChildren(...['nothing', 'sleep', 'shutdown'].map((a) => el('option', { value: a }, t(`after.${a}`))));
     $('s-after').value = sch.after || 'nothing';
   }
+  // K3: the weekdays this queue starts on (0 = Sunday; none = every day).
+  const days = Array.isArray(sch.days) ? sch.days : [];
+  $('s-days').replaceChildren(...t('days').map((name, d) => {
+    const box = el('input', { type: 'checkbox', checked: days.includes(d), onchange: (e) => {
+      const next = e.target.checked ? [...new Set([...days, d])].sort() : days.filter((x) => x !== d);
+      setSched({ days: next });
+    } });
+    return el('label', { class: days.includes(d) ? 'on' : '', title: name }, box, name);
+  }));
+  drawRules();
+  // K10 gaming mode, K5 scan, K6 extract (queue-wide settings in the helper).
+  const g = queue.gaming || {};
+  $('g-on').checked = Boolean(g.on);
+  $('g-limit-r').checked = !g.pause; $('g-pause-r').checked = Boolean(g.pause);
+  if (document.activeElement !== $('g-limit')) $('g-limit').value = String(g.limit == null ? 200 : g.limit);
+  for (const n of [$('g-limit-r'), $('g-pause-r'), $('g-limit')]) n.disabled = !g.on;
+  $('scan-after').checked = queue.scanAfter !== false;
+  // The helper also knows "archives" as another name for the compressed category: both are kept in step.
+  const x = queue.extract || {}; const xc = x.cats || {};
+  $('x-cats').replaceChildren(...CATS.map((c) => el('label', { class: 'check' },
+    el('input', { type: 'checkbox', checked: Boolean(xc[c] || (c === 'compressed' && xc.archives)), onchange: (e) => setExtract({ cats: { ...xc, [c]: e.target.checked, ...(c === 'compressed' ? { archives: e.target.checked } : {}) } }) }), t(`cats.${c}`))));
+  $('x-delete').checked = Boolean(x.deleteAfter);
+  // K2 sounds (app settings).
+  const snd = prefs.sounds || {};
+  $('snd-done').checked = snd.done !== false; $('snd-failed').checked = snd.failed !== false; $('snd-queue').checked = snd.queueDone !== false;
   $('p-notify').checked = prefs.notifyDone !== false;
   if (document.activeElement !== $('p-proxy')) $('p-proxy').value = queue.proxy || '';
+  drawLive();
+}
+
+async function setSched(patch) { queue = await window.kdm.queues('update', curQ(), { schedule: patch }) || queue; drawSettings(); }
+async function setConfig(patch) { const r = await window.kdm.config(patch); if (r && !r.error) queue = r; drawSettings(); }
+function setExtract(patch) { const x = queue.extract || {}; return setConfig({ extract: { cats: { ...(x.cats || {}) }, deleteAfter: Boolean(x.deleteAfter), ...patch } }); }
+function setGaming(patch) { const g = queue.gaming || {}; return setConfig({ gaming: { on: Boolean(g.on), limit: g.limit == null ? 200 : g.limit, pause: Boolean(g.pause), ...patch } }); }
+async function setSounds(patch) { const p = await window.kdm.prefs({ sounds: { ...(prefs.sounds || {}), ...patch } }); if (p) prefs = p; drawSettings(); }
+
+// K9: speed by time of day. Each rule: from, to (HH:MM, may pass midnight), limit in KB/s (0 = none).
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+// 24-hour times typed loosely: 9 -> 09:00, 930 -> 09:30, 9.30 -> 09:30; anything else is kept for the user to fix.
+const hm = (v) => {
+  const m = /^(\d{1,2})(?:[:.\s]?(\d{2}))?$/.exec(String(v).trim());
+  if (!m || Number(m[1]) > 23 || Number(m[2] || 0) > 59) return String(v).trim();
+  return `${m[1].padStart(2, '0')}:${m[2] || '00'}`;
+};
+let rulesDraft = null; // the rules being edited, until saved
+function drawRules() {
+  if ($('rules').contains(document.activeElement)) return;
+  const rules = rulesDraft || (Array.isArray(queue.speedRules) ? queue.speedRules : []);
+  if (!rules.length) { $('rules').replaceChildren(el('div', { class: 'none' }, t('noRules'))); return; }
+  $('rules').replaceChildren(...rules.map((r, i) => {
+    const upd = (k, v) => { const next = rules.map((x) => ({ ...x })); next[i][k] = v; saveRules(next); };
+    return el('div', { class: 'rule' },
+      el('span', { class: 'u' }, t('from')),
+      el('input', { type: 'text', class: 'num hm', dir: 'ltr', maxlength: '5', placeholder: 'HH:MM', value: r.from || '09:00', onchange: (e) => { e.target.value = hm(e.target.value); e.target.classList.toggle('bad', !HHMM.test(e.target.value)); upd('from', e.target.value); } }),
+      el('span', { class: 'u' }, t('to')),
+      el('input', { type: 'text', class: 'num hm', dir: 'ltr', maxlength: '5', placeholder: 'HH:MM', value: r.to || '17:00', onchange: (e) => { e.target.value = hm(e.target.value); e.target.classList.toggle('bad', !HHMM.test(e.target.value)); upd('to', e.target.value); } }),
+      el('span', { class: 'kb' }, el('input', { type: 'number', min: '0', step: '50', class: 'num', value: String(r.limit || 0), title: 'KB/s', onchange: (e) => upd('limit', Math.max(0, Math.floor(Number(e.target.value) || 0))) })),
+      el('button', { class: 'btn x', type: 'button', title: t('removeRule'), onclick: () => saveRules(rules.filter((_, j) => j !== i)) }, '×'));
+  }));
+}
+async function saveRules(next) {
+  rulesDraft = next;
+  // An unfinished time stays in the editor; only complete rules go to the helper.
+  if (next.every((r) => HHMM.test(r.from || '') && HHMM.test(r.to || ''))) {
+    const r = await window.kdm.config({ speedRules: next.map((x) => ({ from: x.from, to: x.to, limit: x.limit || 0, days: Array.isArray(x.days) ? x.days : [] })) });
+    if (r && !r.error) { queue = r; rulesDraft = null; }
+  }
+  drawRules(); drawLive();
+}
+// What changes by itself (the limit in force now, a game running) is redrawn with the list every second.
+function drawLive() {
+  const eff = queue.effectiveLimit;
+  $('rule-now').textContent = eff == null ? '' : t('nowLimit', eff);
+  const g = queue.gaming || {};
+  $('g-state').textContent = g.on ? (queue.gamingActive ? t('gamingActive') : t('gamingIdle')) : '';
+  $('g-state').className = `small tight ${queue.gamingActive ? 'st-later' : 'muted'}`;
+}
+
+/* ---------- K1 grab from a site, K8 batch pattern ---------- */
+
+const TYPES = {
+  video: 'mp4 mkv avi mov wmv flv webm m4v ts mpg mpeg 3gp', music: 'mp3 m4a aac flac wav ogg opus wma',
+  images: 'jpg jpeg png gif webp bmp tif tiff svg heic', programs: 'exe msi apk dmg',
+  compressed: 'zip rar 7z tar gz tgz bz2 xz iso', documents: 'pdf doc docx xls xlsx ppt pptx txt csv epub',
+};
+const typesOn = new Set();
+// kdm.grab / batch / pattern answer like the helper's api(): { status, data }. 200 gives the data; status 0 (the
+// helper is not answering) gives null; anything else gives { error }.
+const unwrap = (r) => {
+  if (!r || typeof r.status !== 'number' || !('data' in r)) return r || null;
+  if (r.status === 0) return null;
+  return r.status === 200 ? (r.data || {}) : { error: (r.data && r.data.error) || `HTTP ${r.status}` };
+};
+const okUrl = (u) => /^https?:\/\/[^\s/]+\S*$/i.test(u);
+function queueOptions(sel) {
+  const keep = sel.value || curQ();
+  sel.replaceChildren(...queues().map((q) => el('option', { value: q.id }, qName(q))));
+  sel.value = queues().some((q) => q.id === keep) ? keep : 'main';
+}
+let grabbed = [];
+function openGrab() {
+  $('g-depth').replaceChildren(...[0, 1, 2, 3].map((n) => el('option', { value: String(n) }, t('depthN', n))));
+  if (!$('g-depth').dataset.set) { $('g-depth').value = '1'; $('g-depth').dataset.set = '1'; } else $('g-depth').value = $('g-depth').dataset.v || '1';
+  drawTypes();
+  queueOptions($('g-queue'));
+  $('grab').hidden = false;
+  $('g-url').focus();
+}
+function drawTypes() {
+  $('g-types').replaceChildren(...Object.keys(TYPES).map((k) => el('label', { class: typesOn.has(k) ? 'on' : '', title: TYPES[k] },
+    el('input', { type: 'checkbox', checked: typesOn.has(k), onchange: (e) => { if (e.target.checked) typesOn.add(k); else typesOn.delete(k); drawTypes(); } }), t(`tcat.${k}`))));
+  $('g-ext').placeholder = t('extPlace');
+  $('g-ext').title = t('allTypes');
+}
+async function findLinks() {
+  const url = $('g-url').value.trim();
+  const note = $('g-note');
+  note.className = 'muted small grow now';
+  if (!okUrl(url)) { note.className = 'err small grow now'; note.textContent = t('urlBad'); return; }
+  const types = [...new Set([...[...typesOn].flatMap((k) => TYPES[k].split(' ')), ...$('g-ext').value.toLowerCase().split(/[\s,;.]+/).filter((x) => /^[a-z0-9]{1,6}$/.test(x))])];
+  const body = { url, depth: Number($('g-depth').value) || 0, types, sameDomain: $('g-same').checked, maxFiles: Math.max(1, Math.min(1000, Math.floor(Number($('g-max').value) || 200))) };
+  $('g-depth').dataset.v = $('g-depth').value;
+  note.textContent = t('finding');
+  $('g-find').disabled = true; $('g-add').disabled = true;
+  const r = unwrap(await window.kdm.grab(body));
+  $('g-find').disabled = false;
+  if (!r || r.error || !Array.isArray(r.links)) { note.className = 'err small grow now'; note.textContent = !r ? t('offline') : t('grabFailed', r.error || '?'); $('g-res').hidden = true; return; }
+  grabbed = r.links.map((l) => ({ ...l, on: true }));
+  note.textContent = grabbed.length ? t('found', grabbed.length, r.pages || 1) : t('noLinks');
+  $('g-res').hidden = !grabbed.length;
+  $('grab').classList.toggle('found', grabbed.length > 0);
+  drawGrabbed();
+}
+function drawGrabbed() {
+  $('g-list').replaceChildren(...grabbed.map((l) => el('label', { title: l.url },
+    el('input', { type: 'checkbox', checked: l.on, onchange: (e) => { l.on = e.target.checked; grabCount(); } }),
+    el('span', { class: 'ext' }, l.ext || '?'),
+    el('span', { class: 'lk' }, l.name || l.url, l.name ? el('small', {}, l.url) : null))));
+  grabCount();
+}
+function grabCount() {
+  const n = grabbed.filter((l) => l.on).length;
+  $('g-count').textContent = t('chosen', n, grabbed.length);
+  $('g-all').checked = n === grabbed.length; $('g-all').indeterminate = n > 0 && n < grabbed.length;
+  $('g-add').disabled = !n;
+}
+async function addBatch(body, note, close) {
+  const r = unwrap(await window.kdm.batch(body));
+  if (!r || r.error || !(r.count >= 0)) { note.className = note.id === 'p-count' ? 'pcount err small' : 'err small grow now'; note.textContent = !r ? t('offline') : t('addFailed', r.error || '?'); return; }
+  close();
+  flash(t('added', r.count));
+  refresh();
+}
+
+let patTimer = null; let patSeq = 0;
+function openPattern() { queueOptions($('p-queue')); $('pat').hidden = false; $('p-pat').focus(); patPreview(); }
+function patPreview() {
+  clearTimeout(patTimer);
+  patTimer = setTimeout(async () => {
+    const p = $('p-pat').value.trim(); const box = $('p-count'); const seq = ++patSeq;
+    $('p-add').disabled = true;
+    if (!p || !/\[[^\]]+-[^\]]+\]/.test(p)) { box.className = 'pcount muted small'; box.textContent = t('patNone'); return; }
+    const r = unwrap(await window.kdm.pattern(p));
+    if (seq !== patSeq) return;
+    if (!r || r.error || !(r.count > 0)) {
+      box.className = 'pcount err small';
+      box.textContent = !r ? t('offline') : /too many/i.test(r.error || '') ? t('patTooMany') : t('patBad', r.error || '0');
+      return;
+    }
+    box.className = 'pcount muted small';
+    box.replaceChildren(el('b', {}, t('patCount', r.count)), el('br'), `${t('patFirst')}: `, el('span', { class: 'u' }, r.first || ''), el('br'), `${t('patLast')}: `, el('span', { class: 'u' }, r.last || ''));
+    $('p-add').disabled = !okUrl(r.first || p) || r.count > 1000;
+  }, 250);
 }
 
 function applyLang() {
@@ -393,7 +639,9 @@ function applyLang() {
   document.body.classList.toggle('ar', L === 'ar');
   for (const n of document.querySelectorAll('[data-t]')) n.textContent = t(n.dataset.t);
   for (const n of document.querySelectorAll('[data-title]')) n.title = t(n.dataset.title);
+  $('search').placeholder = t('search');
   $('lang').textContent = t('other');
+  if (!$('grab').hidden) { openGrab(); if (grabbed.length) drawGrabbed(); }
   drawSettings();
   draw();
 }
@@ -401,7 +649,38 @@ function applyLang() {
 (async () => {
   const ctx = await window.kdm.init();
   if (!ctx) return;
-  L = ctx.lang; queue = ctx.queue || {}; schedule = ctx.schedule || {}; prefs = { notifyDone: ctx.notifyDone };
+  L = ctx.lang; queue = ctx.queue || {}; schedule = ctx.schedule || {}; prefs = { notifyDone: ctx.notifyDone, sounds: ctx.sounds };
+  // Sounds (K2) live in the app's settings: read them once when init does not carry them.
+  if (!ctx.sounds) { const p = await window.kdm.prefs({}); if (p) prefs = { ...prefs, ...p }; }
+  $('search').addEventListener('input', (e) => { search = e.target.value.trim(); draw(); });
+  $('rule-add').addEventListener('click', () => { const cur = rulesDraft || (Array.isArray(queue.speedRules) ? queue.speedRules : []); saveRules([...cur, { from: '09:00', to: '17:00', limit: 500, days: [] }]); });
+  $('g-on').addEventListener('change', (e) => setGaming({ on: e.target.checked }));
+  $('g-limit-r').addEventListener('change', () => setGaming({ pause: false }));
+  $('g-pause-r').addEventListener('change', () => setGaming({ pause: true }));
+  $('g-limit').addEventListener('change', (e) => setGaming({ limit: Math.max(0, Math.floor(Number(e.target.value) || 0)) }));
+  $('scan-after').addEventListener('change', (e) => setConfig({ scanAfter: e.target.checked }));
+  $('x-delete').addEventListener('change', (e) => setExtract({ deleteAfter: e.target.checked }));
+  $('snd-done').addEventListener('change', (e) => setSounds({ done: e.target.checked }));
+  $('snd-failed').addEventListener('change', (e) => setSounds({ failed: e.target.checked }));
+  $('snd-queue').addEventListener('change', (e) => setSounds({ queueDone: e.target.checked }));
+  // K1 grab from a site.
+  const closeGrab = () => { $('grab').hidden = true; };
+  $('b-grab').addEventListener('click', openGrab);
+  $('g-cancel').addEventListener('click', closeGrab);
+  $('g-find').addEventListener('click', findLinks);
+  $('g-url').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); findLinks(); } });
+  $('g-all').addEventListener('change', (e) => { for (const l of grabbed) l.on = e.target.checked; drawGrabbed(); });
+  $('g-add').addEventListener('click', () => {
+    const urls = grabbed.filter((l) => l.on).map((l) => l.url);
+    if (urls.length) addBatch({ urls, queue: $('g-queue').value, later: !$('g-now').checked }, $('g-note'), closeGrab);
+  });
+  // K8 batch pattern.
+  const closePat = () => { $('pat').hidden = true; };
+  $('b-pattern').addEventListener('click', openPattern);
+  $('p-cancel').addEventListener('click', closePat);
+  $('p-pat').addEventListener('input', patPreview);
+  $('p-pat').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('p-add').disabled) { e.preventDefault(); $('p-add').click(); } });
+  $('p-add').addEventListener('click', () => addBatch({ pattern: $('p-pat').value.trim(), queue: $('p-queue').value, later: !$('p-now').checked }, $('p-count'), closePat));
   $('b-export').addEventListener('click', async () => { const n = await window.kdm.exportList(visible().map((r) => r.url).filter(Boolean)); if (n) flash(t('exported', n)); });
   $('b-import').addEventListener('click', async () => { const n = await window.kdm.importList(true); if (n) { flash(t('imported', n)); refresh(); } });
   $('p-notify').addEventListener('change', async (e) => { prefs = await window.kdm.prefs({ notifyDone: e.target.checked }); });
@@ -423,7 +702,6 @@ function applyLang() {
   $('b-down').addEventListener('click', () => act(sel(), 'down'));
   $('b-settings').addEventListener('click', () => { $('settings').hidden = !$('settings').hidden; });
   $('lang').addEventListener('click', async () => { L = await window.kdm.lang(L === 'ar' ? 'en' : 'ar'); applyLang(); });
-  const setSched = async (patch) => { queue = await window.kdm.queues('update', curQ(), { schedule: patch }) || queue; drawSettings(); };
   $('s-on').addEventListener('change', (e) => setSched({ on: e.target.checked }));
   $('s-time').addEventListener('change', (e) => setSched({ time: e.target.value }));
   $('s-after').addEventListener('change', (e) => setSched({ after: e.target.value }));

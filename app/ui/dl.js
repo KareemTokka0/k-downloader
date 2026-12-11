@@ -18,6 +18,19 @@ const T = {
     done: 'Done', cancelled: 'Cancelled', error: 'Stopped', gone: 'This download is no longer in the list.', offline: 'K Downloader\'s helper is not answering. It restarts by itself.',
     moveTo: (d, f) => `Save on ${d} (${f} free)`, of: (a, b) => `${a} of ${b}`,
     confirmCancel: 'Cancel this download? The part already downloaded is deleted.', savedIn: (p) => `Saved in ${p}`, savingIn: (p) => `Saving in ${p}`,
+    ckTitle: 'Check the file (SHA-256 / MD5)', ckAuto: 'Auto', ckPlace: 'SHA-256 or MD5 from the site (optional)',
+    ckHelp: 'When it is done, the file is compared with this code: you see if it arrived whole.',
+    ckBad: 'This does not look like a SHA-256 (64 characters) or MD5 (32 characters) code.', ckBadLen: (a, n) => `${a} is ${n} characters long. Pick the other type, or check the code.`,
+    ckLabel: 'Check', scanLabel: 'Scan', extractLabel: 'Extract',
+    verifyRunning: 'Comparing the file with the code…', verifyOk: 'Matches 100%', verifyBad: 'Different: the file is damaged or tampered with',
+    scanRunning: 'Scanning with Windows Defender…', scanClean: '✅ Clean', scanInfected: '⚠️ Virus found and quarantined',
+    scanSkipped: 'Not scanned (Windows Defender is not on this PC)', scanError: 'The scan did not finish',
+    extractedTo: (d) => `Extracted to ${d}`, extractFailed: (e) => `Could not extract: ${e}`, openIt: 'Open',
+    expiredText: 'The site\'s link expired in the middle. Copy a fresh link of the same file from the site and paste it here: the download goes on from where it stopped.',
+    newUrlPlace: 'Paste the new link here', refreshLink: 'Refresh link', refreshing: 'Checking the new link…',
+    urlBad: 'This is not a web link (it starts with http:// or https://).',
+    sizeDiffers: (a, b) => `This link is a different file: its size is ${a}, this download is ${b}. Copy the link of the same file.`,
+    refreshFailed: (e) => `The link could not be used: ${e}`,
   },
   ar: {
     other: 'English', fileName: 'اسم الملف', saveIn: 'يتحفظ في', browse: 'غيّر الفولدر...', tooSmall: 'مش كفاية', chosen: (p) => `هيتحفظ في ${p}`, recent: 'فولدرات استخدمتها', drives: 'الأقراص',
@@ -35,6 +48,19 @@ const T = {
     done: 'خلص', cancelled: 'اتلغى', error: 'وقف', gone: 'التحميل ده مش موجود في القايمة.', offline: 'مساعد K Downloader مش بيرد. هيشتغل تاني لوحده.',
     moveTo: (d, f) => `احفظ على ${d} (${f} فاضي)`, of: (a, b) => `${a} من ${b}`,
     confirmCancel: 'تلغي التحميل ده؟ الجزء اللي اتنزّل هيتمسح.', savedIn: (p) => `اتحفظ في ${p}`, savingIn: (p) => `بيتحفظ في ${p}`,
+    ckTitle: 'اتأكد من الملف (SHA-256 / MD5)', ckAuto: 'تلقائي', ckPlace: 'كود SHA-256 أو MD5 من الموقع (اختياري)',
+    ckHelp: 'لما يخلص، الملف هيتقارن بالكود ده: تعرف إذا كان وصل سليم.',
+    ckBad: 'ده مش شكل كود SHA-256 (64 حرف) أو MD5 (32 حرف).', ckBadLen: (a, n) => `${a} طوله ${n} حرف. اختار النوع التاني، أو راجع الكود.`,
+    ckLabel: 'المطابقة', scanLabel: 'الفحص', extractLabel: 'فك الضغط',
+    verifyRunning: 'بيقارن الملف بالكود…', verifyOk: 'سليم 100%', verifyBad: 'مختلف — الملف بايظ أو متلاعب فيه',
+    scanRunning: 'بيفحص بـ Windows Defender…', scanClean: '✅ نضيف', scanInfected: '⚠️ فيه فيروس واتحجز',
+    scanSkipped: 'ما اتفحصش (Windows Defender مش موجود على الجهاز)', scanError: 'الفحص ما كملش',
+    extractedTo: (d) => `اتفك في ${d}`, extractFailed: (e) => `ما اتفكش: ${e}`, openIt: 'افتح',
+    expiredText: 'رابط الموقع انتهى في النص. انسخ رابط جديد لنفس الملف من الموقع والصقه هنا: التحميل هيكمّل من مكان ما وقف.',
+    newUrlPlace: 'الصق الرابط الجديد هنا', refreshLink: 'حدّث الرابط', refreshing: 'بيشيك على الرابط الجديد…',
+    urlBad: 'ده مش رابط (لازم يبدأ بـ http:// أو https://).',
+    sizeDiffers: (a, b) => `الرابط ده لملف تاني: حجمه ${a} والتحميل ده ${b}. انسخ رابط نفس الملف.`,
+    refreshFailed: (e) => `الرابط ما نفعش: ${e}`,
   },
 };
 
@@ -86,6 +112,8 @@ function applyLang() {
   document.documentElement.dir = L === 'ar' ? 'rtl' : 'ltr';
   document.body.classList.toggle('ar', L === 'ar');
   for (const n of document.querySelectorAll('[data-t]')) n.textContent = t(n.dataset.t);
+  $('ck-value').placeholder = t('ckPlace');
+  $('new-url').placeholder = t('newUrlPlace');
   $('lang').textContent = t('other');
   render();
 }
@@ -135,13 +163,35 @@ function renderAsk() {
   if (overwrite) note.textContent = `${note.textContent} ${t('willOverwrite')}`.trim();
   const file = p.kind === 'file';
   checkDup();
+  $('ck').hidden = !file;
+  const ckOk = !file || checksumState().ok;
   $('buttons').replaceChildren(...[
     button(t('cancel'), () => window.kdw.answer({ cancel: true })),
     ...(file ? queuePicker(valid) : []),
-    file ? Object.assign(button(t('later'), () => answer(true), 'btn', !valid), { id: 'qadd' }) : null,
-    button(t('start'), () => answer(false), 'btn primary', !ok),
+    file ? Object.assign(button(t('later'), () => answer(true), 'btn', !valid || !ckOk), { id: 'qadd' }) : null,
+    Object.assign(button(t('start'), () => answer(false), 'btn primary', !ok || !ckOk), { id: 'qstart' }),
   ].filter(Boolean));
   updateQueueButton();
+  if (file) drawChecksum();
+}
+
+// K4: an optional SHA-256 / MD5 code from the site. Empty = no check. The type is guessed from the length
+// (64 = SHA-256, 32 = MD5) unless picked; a code that cannot be either keeps Start disabled and says why.
+function checksumState() {
+  const value = $('ck-value').value.replace(/\s+/g, '').toLowerCase();
+  const picked = $('ck-algo').value;
+  if (!value) return { ok: true, sum: null };
+  if (!/^[a-f0-9]+$/.test(value) || (value.length !== 64 && value.length !== 32)) return { ok: false, msg: t('ckBad') };
+  const algo = value.length === 64 ? 'sha256' : 'md5';
+  if (picked && picked !== algo) return { ok: false, msg: t('ckBadLen', picked === 'sha256' ? 'SHA-256' : 'MD5', value.length) };
+  return { ok: true, sum: { algo, value } };
+}
+function drawChecksum() {
+  const s = checksumState();
+  const n = $('ck-note');
+  n.className = `note small-note ${s.ok ? 'muted' : 'err'}`;
+  n.textContent = s.ok ? t('ckHelp') : s.msg;
+  for (const b of [document.getElementById('qstart'), document.getElementById('qadd')]) if (b && !s.ok) b.disabled = true;
 }
 
 // "Add to queue": which queue (the main one, another, or a new one named right here).
@@ -162,7 +212,7 @@ function queuePicker(valid) {
 }
 function updateQueueButton() {
   const b = document.getElementById('qadd');
-  if (b && queuePick === '+new') b.disabled = !newQueueName.trim();
+  if (b && queuePick === '+new') b.disabled = !newQueueName.trim() || !checksumState().ok;
 }
 
 async function answer(later) {
@@ -174,6 +224,11 @@ async function answer(later) {
     else if (queuePick !== '+new') r.queue = queuePick;
   }
   if (overwrite) r.overwrite = true;
+  if (ctx.params.kind === 'file') {
+    const s = checksumState();
+    if (!s.ok) return;
+    if (s.sum) r.checksum = s.sum;
+  }
   await window.kdw.answer(r);
   if (later) return;
   mode = 'progress';
@@ -230,6 +285,11 @@ function renderProgress() {
   pd.hidden = !stopped;
   note.hidden = true;
   if (j.status === 'error') err.textContent = j.space ? t('spaceErr', bytes(j.space.need), j.space.drive, bytes(j.space.free)) : (j.error || t('error'));
+  // K7: the file host's link died mid-download; a fresh link of the same file continues it.
+  const expired = j.status === 'error' && Boolean(j.expired);
+  if (!expired && !$('expired').hidden) { $('new-url-note').hidden = true; $('new-url').value = ''; }
+  $('expired').hidden = !expired;
+  drawChecks(j);
   if (stopped) {
     if (!drives.length && j.drives) drives = j.drives;
     const req = j.size ? j.size + MIN_FREE : (j.space ? j.space.need + MIN_FREE : 0);
@@ -261,6 +321,42 @@ function renderProgress() {
     b.push(button(t('close'), () => window.kdw.close(), 'btn primary'));
   } else b.push(button(t('close'), () => window.kdw.close()));
   $('buttons').replaceChildren(...b);
+}
+
+// After the download: the checksum comparison (K4), the Windows Defender scan (K5) and the extracted folder (K6).
+function drawChecks(j) {
+  const lines = [];
+  const line = (k, cls, text, extra) => el('div', { class: 'ln' }, el('span', { class: 'k' }, t(k)), el('span', { class: `v ${cls}` }, text), extra || null);
+  const V = { running: ['wait', 'verifyRunning'], ok: ['ok', 'verifyOk'], bad: ['bad', 'verifyBad'] };
+  if (V[j.verify]) lines.push(line('ckLabel', V[j.verify][0], t(V[j.verify][1])));
+  const S = { running: ['wait', 'scanRunning'], clean: ['ok', 'scanClean'], infected: ['bad', 'scanInfected'], skipped: ['wait', 'scanSkipped'], error: ['wait', 'scanError'] };
+  if (S[j.scan]) lines.push(line('scanLabel', S[j.scan][0], t(S[j.scan][1])));
+  const x = j.extracted;
+  if (x && x.ok && x.dir) lines.push(line('extractLabel', 'ok', t('extractedTo', x.dir), button(t('openIt'), () => window.kdw.showFile('', x.dir), 'link')));
+  else if (x && x.ok === false) lines.push(line('extractLabel', 'bad', t('extractFailed', x.error || t('error'))));
+  // Redrawn every second: only when something changed, so a click on "Open" is never lost.
+  const key = JSON.stringify([L, j.verify, j.scan, x]);
+  const box = $('checks');
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.hidden = !lines.length;
+  box.replaceChildren(...lines);
+}
+
+async function refreshLink() {
+  const url = $('new-url').value.trim();
+  const note = $('new-url-note');
+  note.hidden = false;
+  if (!/^https?:\/\/\S+$/i.test(url)) { note.className = 'note small-note err'; note.textContent = t('urlBad'); return; }
+  note.className = 'note small-note muted'; note.textContent = t('refreshing');
+  $('new-url-go').disabled = true;
+  const r = await window.kdw.refreshUrl(id, url);
+  $('new-url-go').disabled = false;
+  if (r && r.status === 200) { note.hidden = true; $('new-url').value = ''; await poll(); return; }
+  note.className = 'note small-note err';
+  const d = (r && r.data) || {};
+  if (r && r.status === 409) note.textContent = t('sizeDiffers', d.size ? bytes(d.size) : '?', bytes((job && (job.total || job.size)) || 0));
+  else note.textContent = r && r.status === 0 ? t('offline') : t('refreshFailed', d.error || (r && r.status) || '?');
 }
 
 // Try again / Resume: in the newly chosen folder when one was picked here, else where it was.
@@ -322,6 +418,10 @@ function show() {
   $('dup-rename').addEventListener('click', async () => { $('name').value = await window.kdw.freeName($('folder').value.trim(), $('name').value.trim()); renderAsk(); });
   $('dup-over').addEventListener('click', () => { overwrite = true; $('dup').hidden = true; const n = $('space'); n.className = 'note'; n.textContent = t('willOverwrite'); });
   $('dup-open').addEventListener('click', async () => { await window.kdw.openExisting($('folder').value.trim(), $('name').value.trim()); window.kdw.answer({ cancel: true }); });
+  $('ck-value').addEventListener('input', renderAsk);
+  $('ck-algo').addEventListener('change', renderAsk);
+  $('new-url-go').addEventListener('click', refreshLink);
+  $('new-url').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); refreshLink(); } });
   $('change').addEventListener('click', async () => { const d = await window.kdw.browse(target || (job && job.out) || ''); if (d) { target = d; renderProgress(); } });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { if (mode === 'ask') window.kdw.answer({ cancel: true }); else window.kdw.close(); }

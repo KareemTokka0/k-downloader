@@ -19,6 +19,9 @@
   <label class="ctl"><span data-t="atOnce"></span> <select id="max"></select></label>
   <label class="ctl"><span data-t="limit"></span> <input id="limit" type="number" min="0" step="50" class="num"> <span class="muted">KB/s</span></label>
   <span class="grow"></span>
+  <input id="search" type="search" class="num search" spellcheck="false" autocomplete="off">
+  <button id="b-grab" class="btn" type="button" data-t="grab"></button>
+  <button id="b-pattern" class="btn" type="button" data-t="pattern"></button>
   <button id="b-import" class="btn" type="button" data-t="import"></button>
   <button id="b-export" class="btn" type="button" data-t="export"></button>
   <button id="b-settings" class="btn" type="button" data-t="settings"></button>
@@ -40,10 +43,38 @@
     <div id="cats"></div>
     <h3 id="s-title" data-t="scheduler"></h3>
     <label class="check"><input id="s-on" type="checkbox"> <span data-t="startAt"></span> <input id="s-time" type="time" class="num"></label>
+    <div id="s-days" class="days"></div>
+    <p class="muted small tight" data-t="daysHelp"></p>
     <label class="ctl block"><span data-t="whenDone"></span>
       <select id="s-after"></select>
     </label>
     <p class="muted small" data-t="afterHelp"></p>
+
+    <h3 data-t="speedRules"></h3>
+    <p class="muted small tight" data-t="speedRulesHelp"></p>
+    <div id="rules" class="rules"></div>
+    <div class="row"><button id="rule-add" class="btn" type="button" data-t="addRule"></button><span id="rule-now" class="muted small grow now"></span></div>
+
+    <h3 data-t="gaming"></h3>
+    <label class="check"><input id="g-on" type="checkbox"> <span data-t="gamingOn"></span></label>
+    <div class="indent">
+      <label class="check"><input id="g-limit-r" type="radio" name="g-mode" value="limit"> <span data-t="gamingLimit"></span> <input id="g-limit" type="number" min="0" step="50" class="num"> <span class="muted">KB/s</span></label>
+      <label class="check"><input id="g-pause-r" type="radio" name="g-mode" value="pause"> <span data-t="gamingPause"></span></label>
+      <p id="g-state" class="muted small tight"></p>
+    </div>
+
+    <h3 data-t="safety"></h3>
+    <label class="check"><input id="scan-after" type="checkbox"> <span data-t="scanAfter"></span></label>
+    <p class="muted small tight" data-t="scanHelp"></p>
+    <label class="ctl block"><span data-t="extractIn"></span></label>
+    <div id="x-cats" class="xcats"></div>
+    <label class="check"><input id="x-delete" type="checkbox"> <span data-t="extractDelete"></span></label>
+
+    <h3 data-t="sounds"></h3>
+    <label class="check"><input id="snd-done" type="checkbox"> <span data-t="soundDone"></span></label>
+    <label class="check"><input id="snd-failed" type="checkbox"> <span data-t="soundFailed"></span></label>
+    <label class="check"><input id="snd-queue" type="checkbox"> <span data-t="soundQueue"></span></label>
+
     <h3 data-t="more"></h3>
     <label class="check"><input id="p-notify" type="checkbox"> <span data-t="notifyDone"></span></label>
     <label class="ctl block"><span data-t="proxy"></span></label>
@@ -60,6 +91,49 @@
     <div id="m-text"></div>
     <input id="m-input" type="number" min="0" step="50" class="num">
     <div class="row end"><button id="m-cancel" class="btn" type="button" data-t="cancel"></button><button id="m-ok" class="btn primary" type="button" data-t="ok"></button></div>
+  </div>
+</div>
+
+<div id="grab" class="modal" hidden>
+  <div class="box wide dlg">
+    <h3 data-t="grabTitle"></h3>
+    <p class="muted small tight" data-t="grabHelp"></p>
+    <div class="row"><input id="g-url" class="num wide" dir="ltr" spellcheck="false" autocomplete="off" placeholder="https://"></div>
+    <div class="opts">
+      <label class="ctl"><span data-t="depth"></span> <select id="g-depth"></select></label>
+      <label class="ctl"><span data-t="maxFiles"></span> <input id="g-max" type="number" min="1" max="1000" value="200" class="num short"></label>
+      <label class="check inline"><input id="g-same" type="checkbox" checked> <span data-t="sameDomain"></span></label>
+    </div>
+    <div class="opts"><span class="muted" data-t="types"></span><span id="g-types" class="types"></span>
+      <input id="g-ext" class="num short2" dir="ltr" spellcheck="false" autocomplete="off"></div>
+    <div class="row"><button id="g-find" class="btn primary" type="button" data-t="findLinks"></button><span id="g-note" class="muted small grow now"></span></div>
+    <div id="g-res" class="res" hidden>
+      <label class="check head"><input id="g-all" type="checkbox" checked> <span id="g-count"></span></label>
+      <div id="g-list" class="links"></div>
+    </div>
+    <div class="row end foot">
+      <label class="ctl"><span data-t="toQueue"></span> <select id="g-queue"></select></label>
+      <label class="check inline"><input id="g-now" type="checkbox"> <span data-t="startNowBox"></span></label>
+      <span class="grow"></span>
+      <button id="g-cancel" class="btn" type="button" data-t="close"></button>
+      <button id="g-add" class="btn primary" type="button" data-t="addChosen" disabled></button>
+    </div>
+  </div>
+</div>
+
+<div id="pat" class="modal" hidden>
+  <div class="box wide dlg">
+    <h3 data-t="patTitle"></h3>
+    <p class="muted small tight" data-t="patHelp"></p>
+    <div class="row"><input id="p-pat" class="num wide" dir="ltr" spellcheck="false" autocomplete="off" placeholder="https://example.com/photos/img[001-050].jpg"></div>
+    <div id="p-count" class="pcount muted small"></div>
+    <div class="row end foot">
+      <label class="ctl"><span data-t="toQueue"></span> <select id="p-queue"></select></label>
+      <label class="check inline"><input id="p-now" type="checkbox"> <span data-t="startNowBox"></span></label>
+      <span class="grow"></span>
+      <button id="p-cancel" class="btn" type="button" data-t="close"></button>
+      <button id="p-add" class="btn primary" type="button" data-t="add" disabled></button>
+    </div>
   </div>
 </div>
 <script src="manager.js"></script>

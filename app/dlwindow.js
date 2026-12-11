@@ -119,6 +119,12 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
     if (!/^[a-f0-9]{12}$/.test(String(id)) || !['pause', 'resume', 'cancel', 'move', 'reveal'].includes(action)) return { status: 400 };
     return api('POST', `/jobs/${id}/${action}`, body || {});
   });
+  // K7: a fresh link for a download whose file-host link expired. The helper checks the new link's size against
+  // the job's (409 { error: 'size', size } when it is another file) and resumes from the partial.
+  ipcMain.handle('kdw:refreshUrl', async (e, id, url) => {
+    if (!entryOf(e) || !/^[a-f0-9]{12}$/.test(String(id)) || typeof url !== 'string' || url.length > 8192 || !/^https?:\/\/\S+$/i.test(url.trim())) return { status: 400, data: { error: 'bad url' } };
+    return api('POST', `/jobs/${id}/url`, { url: url.trim() });
+  });
   ipcMain.handle('kdw:openFile', (e, file) => { if (file && fs.existsSync(file)) shell.openPath(file); });
   ipcMain.handle('kdw:showFile', (e, file, dir) => {
     if (file && fs.existsSync(file)) shell.showItemInFolder(file);

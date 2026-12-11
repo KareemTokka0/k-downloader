@@ -21,4 +21,7 @@ contextBridge.exposeInMainWorld('kdm', {
   exportList: (urls) => ipcRenderer.invoke('kdm:export', urls),
   importList: (later) => ipcRenderer.invoke('kdm:import', later),
   prefs: (patch) => ipcRenderer.invoke('kdm:prefs', patch),
+  grab: (body) => ipcRenderer.invoke('kdm:grab', body),
+  batch: (body) => ipcRenderer.invoke('kdm:batch', body),
+  pattern: (p) => ipcRenderer.invoke('kdm:pattern', p),
 });

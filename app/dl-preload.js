@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('kdw', {
   job: (id) => ipcRenderer.invoke('kdw:job', id),
   disk: () => ipcRenderer.invoke('kdw:disk'),
   act: (id, action, body) => ipcRenderer.invoke('kdw:act', id, action, body),
+  refreshUrl: (id, url) => ipcRenderer.invoke('kdw:refreshUrl', id, url),
   openFile: (file) => ipcRenderer.invoke('kdw:openFile', file),
   showFile: (file, dir) => ipcRenderer.invoke('kdw:showFile', file, dir),
   lang: (l) => ipcRenderer.invoke('kdw:lang', l),

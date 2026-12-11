@@ -9,6 +9,7 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { classify } = require('./clipwatch.js');
+const { createSounds, normalize: soundPrefs } = require('./sounds.js');
 
 const ACTIONS = ['pause', 'resume', 'cancel', 'restart', 'up', 'down', 'limit', 'later', 'remove', 'reveal', 'queue'];
 const QID = /^(main|q[a-z0-9]{6,12})$/;
@@ -22,6 +23,14 @@ module.exports = function createManager({ api, getSettings, saveSettings, icon, 
   };
   const schedule = () => ({ on: false, time: '02:00', after: 'nothing', ...(getSettings().schedule || {}) });
   const notify = (title, body) => { try { if (Notification.isSupported()) new Notification({ title, body, icon, silent: true }).show(); } catch { /* no notifications */ } };
+  // K2: a sound when a file is done, when one fails, and when a queue is done (each can be switched off).
+  const sounds = createSounds({ getPrefs: () => getSettings().sounds, log });
+  const prefs = () => ({ notifyDone: getSettings().notifyDone !== false, sounds: soundPrefs(getSettings().sounds) });
+  // K3: a schedule runs on its weekdays only (0 = Sunday); none chosen = every day.
+  const cleanDays = (d) => (Array.isArray(d) ? [...new Set(d.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort() : []);
+  const runsOn = (s, date) => { const days = cleanDays(s && s.days); return days.length === 0 || days.includes(date.getDay()); };
+  const httpUrl = (u, max = 4096) => typeof u === 'string' && u.length <= max && /^https?:\/\/[^\s/?#]+/i.test(u.trim());
+  const intIn = (v, lo, hi, def) => { const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi ? n : def; };
 
   function show() {
     if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); return; }
@@ -41,7 +50,7 @@ module.exports = function createManager({ api, getSettings, saveSettings, icon, 
   ipcMain.handle('kdm:init', async (e) => {
     if (!mine(e)) return null;
     const q = await api('GET', '/queue');
-    return { lang: lang(), queue: q.data || {}, schedule: schedule(), out: getSettings().out, notifyDone: getSettings().notifyDone !== false };
+    return { lang: lang(), queue: q.data || {}, schedule: schedule(), out: getSettings().out, ...prefs() };
   });
   ipcMain.handle('kdm:list', async (e) => {
     if (!mine(e)) return null;
@@ -75,6 +84,7 @@ module.exports = function createManager({ api, getSettings, saveSettings, icon, 
     if (typeof patch.on === 'boolean') s.on = patch.on;
     if (typeof patch.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(patch.time)) s.time = patch.time;
     if (['nothing', 'sleep', 'shutdown'].includes(patch.after)) s.after = patch.after;
+    if (Array.isArray(patch.days)) s.days = cleanDays(patch.days);
     saveSettings({ schedule: s });
     return s;
   });
@@ -123,9 +133,41 @@ module.exports = function createManager({ api, getSettings, saveSettings, icon, 
     return n;
   });
   ipcMain.handle('kdm:prefs', (e, patch) => {
-    if (!mine(e) || !patch || typeof patch !== 'object') return { notifyDone: getSettings().notifyDone !== false };
+    if (!mine(e) || !patch || typeof patch !== 'object') return prefs();
     if (typeof patch.notifyDone === 'boolean') saveSettings({ notifyDone: patch.notifyDone });
-    return { notifyDone: getSettings().notifyDone !== false };
+    if (patch.sounds && typeof patch.sounds === 'object') saveSettings({ sounds: soundPrefs({ ...soundPrefs(getSettings().sounds), ...patch.sounds }) });
+    return prefs();
+  });
+  // K1: links found on a site (a preview; the chosen ones go to kdm:batch).
+  ipcMain.handle('kdm:grab', async (e, body) => {
+    if (!mine(e) || !body || typeof body !== 'object' || !httpUrl(body.url)) return { status: 400, data: { error: 'bad url' } };
+    const types = Array.isArray(body.types) ? [...new Set(body.types.map((t) => String(t).toLowerCase().replace(/^\./, '')).filter((t) => /^[a-z0-9]{1,10}$/.test(t)))].slice(0, 60) : [];
+    return api('POST', '/grab', { url: body.url.trim(), depth: intIn(body.depth, 0, 3, 1), types, sameDomain: body.sameDomain !== false, maxFiles: intIn(body.maxFiles, 1, 1000, 200) });
+  });
+  // K8 and K1: many downloads at once, from a pattern (file[001-100].jpg) or a list of links.
+  ipcMain.handle('kdm:batch', async (e, body) => {
+    if (!mine(e) || !body || typeof body !== 'object') return { status: 400, data: { error: 'bad request' } };
+    const out = {};
+    if (typeof body.pattern === 'string' && body.pattern.trim()) {
+      if (!httpUrl(body.pattern, 2000)) return { status: 400, data: { error: 'bad pattern' } };
+      out.pattern = body.pattern.trim();
+    } else if (Array.isArray(body.urls)) {
+      out.urls = [...new Set(body.urls.filter((u) => httpUrl(u)).map((u) => u.trim()))];
+      if (!out.urls.length) return { status: 400, data: { error: 'no links' } };
+      if (out.urls.length > 1000) return { status: 400, data: { error: 'too many' } };
+    } else return { status: 400, data: { error: 'no links' } };
+    if (typeof body.folder === 'string' && body.folder.trim()) {
+      if (body.folder.length > 1000 || !path.isAbsolute(body.folder)) return { status: 400, data: { error: 'bad folder' } };
+      out.folder = body.folder;
+    }
+    if (body.queue !== undefined) out.queue = QID.test(String(body.queue)) ? body.queue : 'main';
+    if (typeof body.later === 'boolean') out.later = body.later;
+    return api('POST', '/download/batch', out);
+  });
+  // K8: how many links a pattern makes, and its first and last (a live preview while typing).
+  ipcMain.handle('kdm:pattern', async (e, p) => {
+    if (!mine(e) || !httpUrl(p, 2000)) return { status: 400, data: { error: 'bad pattern' } };
+    return api('GET', `/pattern?p=${encodeURIComponent(p.trim())}`);
   });
   ipcMain.handle('kdm:window', (e, id) => { if (mine(e) && validId(id)) showDownload(id); });
   ipcMain.handle('kdm:lang', (e, l) => { if (l === 'ar' || l === 'en') saveSettings({ lang: l }); return lang(); });
@@ -133,19 +175,29 @@ module.exports = function createManager({ api, getSettings, saveSettings, icon, 
   /* ---------- scheduler and "when the queue is done" ---------- */
 
   // A notice when a file finishes (click: show it in its folder), like a download manager's "download complete".
+  // A failed download is found the same way (status 'error'; a cancel by hand is not a failure); a job that is
+  // resumed and fails again counts again.
   let doneSeen = null;
+  let failSeen = null;
   async function noticeDone() {
     const r = await api('GET', '/jobs');
     if (r.status !== 200 || !r.data) return;
-    const done = (r.data.jobs || []).filter((j) => j.status === 'done' && j.file);
-    if (doneSeen === null) { doneSeen = new Set(done.map((j) => j.id)); return; }
-    for (const j of done) {
-      if (doneSeen.has(j.id)) continue;
+    const jobs = r.data.jobs || [];
+    const done = jobs.filter((j) => j.status === 'done' && j.file);
+    const failed = jobs.filter((j) => j.status === 'error');
+    if (doneSeen === null) { doneSeen = new Set(done.map((j) => j.id)); failSeen = new Set(failed.map((j) => j.id)); return; }
+    const failNow = new Set(failed.map((j) => j.id));
+    if (failed.some((j) => !failSeen.has(j.id))) sounds.play('failed');
+    failSeen = failNow;
+    const fresh = done.filter((j) => !doneSeen.has(j.id));
+    if (fresh.length) sounds.play('done');
+    const ownSound = soundPrefs(getSettings().sounds).done;
+    for (const j of fresh) {
       doneSeen.add(j.id);
       if (getSettings().notifyDone === false) continue;
       try {
         if (!Notification.isSupported()) continue;
-        const n = new Notification({ title: lang() === 'ar' ? 'التحميل خلص' : 'Download complete', body: path.basename(j.file), icon, silent: false });
+        const n = new Notification({ title: lang() === 'ar' ? 'التحميل خلص' : 'Download complete', body: path.basename(j.file), icon, silent: ownSound });
         n.on('click', () => { if (fs.existsSync(j.file)) shell.showItemInFolder(j.file); });
         n.show();
       } catch { /* no notifications */ }
@@ -167,7 +219,7 @@ module.exports = function createManager({ api, getSettings, saveSettings, icon, 
     const ran = { ...(getSettings().scheduleRanQ || {}) };
     for (const queue of q.data.queues) {
       const s = queue.schedule || {};
-      if (s.on && hhmm === s.time && ran[queue.id] !== today) {
+      if (s.on && hhmm === s.time && ran[queue.id] !== today && runsOn(s, now)) {
         ran[queue.id] = today; saveSettings({ scheduleRanQ: ran });
         const r = await api('POST', '/queue/start', { queue: queue.id });
         const w = r.data && (r.data.queues || []).find((x) => x.id === queue.id);
@@ -182,6 +234,7 @@ module.exports = function createManager({ api, getSettings, saveSettings, icon, 
   }
   async function whenDone(s, queue) {
     if (log) log(`queue ${queue.id} done`);
+    sounds.play('queueDone');
     const ar = lang() === 'ar';
     if (s.after === 'sleep') {
       if (log) log('queue done: sleep');

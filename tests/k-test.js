@@ -137,7 +137,8 @@ const job = async (id) => (await req('GET', `/jobs/${id}`, null, auth)).data;
 const add = async (url, name, extra = {}) => (await req('POST', '/download', { url, title: name, option: { kind: 'file', name }, ...extra }, auth)).data;
 const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await sleep(250); } };
 const finished = (id, ms = 30000) => until(async () => { const x = await job(id); return ['done', 'error', 'cancelled'].includes(x.status) ? x : null; }, ms);
-const killAria = () => new Promise((r) => { const k = spawn('taskkill', ['/F', '/IM', 'aria2c.exe'], { stdio: 'ignore', windowsHide: true }); k.on('exit', r); k.on('error', r); });
+// This test's own helper with its aria2 processes, by process id: a download of the installed app is never touched.
+const killAria = () => new Promise((r) => { const k = spawn('taskkill', ['/PID', String(helper.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); k.on('exit', r); k.on('error', r); });
 const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 (async () => {
@@ -304,7 +305,7 @@ const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinu
 
   await t('the new settings survive a restart', async () => {
     await req('POST', '/queue/config', { speedRules: [{ from: '01:00', to: '05:00', limit: 300, days: [1, 2] }], gaming: { on: true, limit: 50, pause: false }, scanAfter: false, extract: { cats: { archives: true }, deleteAfter: true } }, auth);
-    helper.kill(); await killAria(); await sleep(1500);
+    await killAria(); await sleep(1500);
     await startHelper();
     const q = (await req('GET', '/queue', null, auth)).data;
     assert(q.speedRules.length === 1 && q.speedRules[0].limit === 300 && JSON.stringify(q.speedRules[0].days) === '[1,2]', 'rules ' + JSON.stringify(q.speedRules));
@@ -348,7 +349,6 @@ const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinu
     return `done after the network came back${woke ? ` (wake moved ${woke.woke} on)` : ''}`;
   });
 
-  helper.kill();
   files.close();
   await killAria();
   await sleep(500);

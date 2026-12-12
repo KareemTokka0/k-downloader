@@ -376,7 +376,7 @@ const clipWatch = require('./clipwatch.js').createClipWatch({
   },
 });
 // The active downloads above the clock: app/traypanel.js.
-const trayPanel = require('./traypanel.js').createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon: ICON, getLang: uiLang, showDownload: (id) => downloadWindows.show(id), showApp: () => showWindow(), showManager: () => manager.show() });
+const trayPanel = require('./traypanel.js').createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon: ICON, getLang: uiLang, showDownload: (id) => downloadWindows.show(id), showApp: () => showWindow(), showManager: () => manager.show(), log: (t) => logLine(t) });
 ipcMain.handle('kdc:init', (e) => clipWatch.init(e.sender));
 ipcMain.handle('kdc:answer', (e, yes) => clipWatch.answer(e.sender, yes));
 

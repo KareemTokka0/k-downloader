@@ -75,7 +75,8 @@ const job = async (id) => (await req('GET', `/jobs/${id}`, null, auth)).data;
 const all = async () => (await req('GET', '/jobs', null, auth)).data.jobs.map((x) => `${x.title}:${x.status}${x.error ? '(' + x.error.slice(0, 60) + ')' : ''}`).join(' ');
 const add = async (url, name, extra = {}) => (await req('POST', '/download', { url, title: name, option: { kind: 'file', name }, ...extra }, auth)).data;
 const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await sleep(250); } };
-const killAria = () => new Promise((r) => { const k = spawn('taskkill', ['/F', '/IM', 'aria2c.exe'], { stdio: 'ignore', windowsHide: true }); k.on('exit', r); k.on('error', r); });
+// This test's own helper with its aria2 processes, by process id: a download of the installed app is never touched.
+const killAria = () => new Promise((r) => { const k = spawn('taskkill', ['/PID', String(helper.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); k.on('exit', r); k.on('error', r); });
 
 (async () => {
   await new Promise((r) => files.listen(18094, '127.0.0.2', r));
@@ -219,7 +220,7 @@ const killAria = () => new Promise((r) => { const k = spawn('taskkill', ['/F', '
     const del = (await req('POST', `/queues/${B}/delete`, {}, auth)).data;
     assert(!del.queues.some((q) => q.id === B) && (await job(b[2])).queue === 'main', 'J5 delete did not move items to main');
     // J6: A survives a restart, with its item still in it
-    helper.kill(); await killAria(); await sleep(1500);
+    await killAria(); await sleep(1500);
     await startHelper();
     const qs = (await req('GET', '/queue', null, auth)).data.queues;
     const back = qs.find((q) => q.id === A);
@@ -237,7 +238,7 @@ const killAria = () => new Promise((r) => { const k = spawn('taskkill', ['/F', '
     await sleep(5000);
     const before = await job(k.id);
     assert(before.status === 'running' && before.percent > 0, `not downloading: ${before.status} ${before.percent} | ${await all()}`);
-    helper.kill(); await killAria(); await sleep(1500);
+    await killAria(); await sleep(1500);
     await startHelper();
     const list = (await req('GET', '/jobs', null, auth)).data.jobs.filter((x) => ['kill.bin', 'wait.bin'].includes(x.title)).sort((a, b) => a.order - b.order);
     assert(list.length === 2 && list[0].title === 'kill.bin' && list[1].title === 'wait.bin', 'queue not restored in order: ' + list.map((x) => x.title).join(','));
@@ -249,7 +250,6 @@ const killAria = () => new Promise((r) => { const k = spawn('taskkill', ['/F', '
     return `continued from byte ${Math.max(...offsets)}`;
   });
 
-  helper.kill();
   files.close();
   await killAria();
   try { fs.rmSync(BASE, { recursive: true, force: true }); } catch { /* still in use */ }

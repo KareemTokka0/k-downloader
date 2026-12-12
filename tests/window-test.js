@@ -9,7 +9,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { findAgain } = require('../app/jobfind.js');
 const { parse, mark } = require('../helper/segments.js');
-const { active, tooltip, place } = require('../app/traypanel.js');
+const { active, tooltip, place, steady, inPopup } = require('../app/traypanel.js');
 
 let failed = 0;
 const check = (name, fn) => { try { fn(); console.log('PASS ', name); } catch (e) { failed += 1; console.log('FAIL ', name, '—', e.message); } };
@@ -56,6 +56,32 @@ check('a connection that stopped moving is not shown as receiving', () => {
   assert.strictEqual(mark(rows(10), seen, 1000)[0].active, true);
   assert.strictEqual(mark(rows(10), seen, 7000)[0].active, false);
   assert.strictEqual(mark(rows(20), seen, 8000)[0].active, true);
+});
+check('the tray panel is beside the popup of hidden icons, never under it, on every side', () => {
+  const size = { width: 380, height: 248 };
+  // Measured on Karim's PC (2026-12-12): 1920x1080, the icon in the popup's second column, the popup at 1578-1785.
+  const area = { x: 0, y: 0, width: 1920, height: 1032 };
+  const icon = { x: 1623, y: 935, width: 40, height: 40 };
+  assert.strictEqual(inPopup(icon, area), true);
+  for (let col = 0; col < 5; col += 1) {
+    const p = place({ ...icon, x: 1583 + col * 40 }, area, size);
+    assert.ok(p.x + size.width <= 1578 && p.x >= 8 && p.y + size.height <= 1032, JSON.stringify(p));
+  }
+  // A taskbar on the left: no room there, so it goes to the right of the popup.
+  const l = place({ x: 120, y: 900, width: 40, height: 40 }, { x: 48, y: 0, width: 1872, height: 1080 }, size);
+  assert.ok(l.x >= 120 + 40 + 160 && l.x + size.width <= 1920, JSON.stringify(l));
+  // Pinned on the taskbar: centred on the icon as before.
+  const pinned = { x: 1700, y: 1040, width: 24, height: 32 };
+  assert.strictEqual(inPopup(pinned, area), false);
+  assert.strictEqual(place(pinned, area, size).x, 1712 - 190);
+});
+check('rows keep their places while the panel is open', () => {
+  const order = [];
+  const ids = (l) => steady(l, order).map((j) => j.id).join('');
+  assert.strictEqual(ids([{ id: 'a' }, { id: 'b' }]), 'ab');
+  assert.strictEqual(ids([{ id: 'b' }, { id: 'a' }]), 'ab');
+  assert.strictEqual(ids([{ id: 'c' }, { id: 'b' }, { id: 'a' }]), 'abc');
+  assert.strictEqual(ids([{ id: 'c' }, { id: 'b' }]), 'bc');
 });
 check('the tray: order, tooltip in both languages, place above the clock', () => {
   const jobs = [{ id: 'p', status: 'paused' }, { id: 'd', status: 'done' }, { id: 'r', status: 'running', speed: 3 * MB }, { id: 'q', status: 'queued' }];

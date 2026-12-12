@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.15.2 (2026-12-12)
+- **The downloads panel above the clock is no longer covered.** When the K Downloader icon is among Windows' hidden
+  icons, the panel now opens beside that popup; before, the popup stayed open on top of it.
+- **Its rows stay in place while it is open.** Pausing a download moved it down the list, and the next click could
+  reach another download.
+- The panel stays open if Windows takes the focus back as its popup closes, and app.log says when it opened and closed.
+
 ## 3.15.1 (2026-12-12)
 - **The download window no longer freezes.** When the helper restarted, a running download came back under a new id
   and its window stayed on the old numbers, saying it was no longer in the list. Downloads now keep their id, and a

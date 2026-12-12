@@ -27,7 +27,7 @@ app.on('window-all-closed', () => {});
 class Hidden extends electron.BrowserWindow {
   static all = new Set();
   constructor(o) { super({ ...o, show: false, skipTaskbar: true, alwaysOnTop: false, webPreferences: { ...o.webPreferences, offscreen: true } }); this.shown = false; Hidden.all.add(this); this.on('closed', () => Hidden.all.delete(this)); }
-  show() { this.shown = true; } focus() {} moveTop() {} flashFrame() {} setAlwaysOnTop() {} isVisible() { return this.shown; } hide() { this.shown = false; }
+  show() { this.shown = true; } focus() {} moveTop() {} flashFrame() {} setAlwaysOnTop() {} isVisible() { return this.shown; } hide() { this.shown = false; } isFocused() { return true; }
 }
 const Module = require('module');
 const load = Module._load;
@@ -140,7 +140,7 @@ app.whenReady().then(async () => {
     const opened = [];
     let tip = '';
     const tray = { on() {}, isDestroyed: () => false, setToolTip: (s) => { tip = s; }, getBounds: () => { const a = screen.getPrimaryDisplay().bounds; return { x: a.width - 200, y: a.height - 36, width: 24, height: 24 }; } };
-    panel = createTrayPanel({ api, BrowserWindow: Hidden, ipcMain, screen, icon: path.join(ROOT, 'app', 'icon.ico'), getLang: () => settings.lang, showDownload: (x) => opened.push(x), showApp: () => opened.push('app'), showManager: () => opened.push('manager') });
+    panel = createTrayPanel({ api, BrowserWindow: Hidden, ipcMain, screen, icon: path.join(ROOT, 'app', 'icon.ico'), getLang: () => settings.lang, showDownload: (x) => opened.push(x), showApp: () => opened.push('app'), showManager: () => opened.push('manager'), log: (s) => log.push(s) });
     panel.attach(tray);
     await panel.refreshTip();
     assert(/1 downloading · [\d.]+ [KM]B\/s/.test(tip), tip);
@@ -155,6 +155,9 @@ app.whenReady().then(async () => {
     const click = (i, k) => pw.webContents.executeJavaScript(`document.querySelectorAll('.row')[${i}].querySelectorAll('.acts button')[${k}].click()`);
     await click(0, 0);
     assert(await until(async () => (await api('GET', `/jobs/${id}`)).data.status === 'paused'), 'pause from the panel');
+    await sleep(2200);
+    const first = await pw.webContents.executeJavaScript("document.querySelector('.row .name').textContent");
+    assert(first === 'kd window test.bin', `the paused row moved: ${first} is first`);
     await sleep(1500);
     settings.lang = 'ar';
     await sleep(1500);
@@ -165,6 +168,16 @@ app.whenReady().then(async () => {
     assert(await until(async () => (await api('GET', `/jobs/${id}`)).data.status !== 'paused'), 'resume from the panel');
     await click(0, 1);
     assert(await until(() => opened.length > 0, 3000), 'open its window');
+    // Windows closing its popup takes the focus right after opening: the panel stays. A later click elsewhere closes it.
+    await sleep(400);
+    await panel.toggle();
+    assert(pw.isVisible(), 'opens again');
+    pw.emit('blur');
+    await sleep(700);
+    assert(pw.isVisible(), 'closed by the popup of hidden icons');
+    pw.emit('blur');
+    assert(!pw.isVisible(), 'a click elsewhere must close it');
+    assert(log.some((s) => /panel opened at/.test(s)) && log.some((s) => /kept open/.test(s)) && log.some((s) => /click elsewhere/.test(s)), log.join(' | '));
     await api('POST', `/jobs/${held}/cancel`, {});
     return tip.replace('\n', ': ');
   });
@@ -183,7 +196,7 @@ app.whenReady().then(async () => {
     await sleep(2500);
     assert((await see(w)).state === 'Done', 'a finished download stays finished');
     await startHelper();
-    return `${s.done}; ${log.length} re-attach`;
+    return `${s.done}; ${log.filter((s) => !/tray panel/.test(s)).length} re-attach`;
   });
 
   await t('a download really removed says so, after a short wait', async () => {

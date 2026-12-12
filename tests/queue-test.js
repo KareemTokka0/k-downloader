@@ -95,6 +95,28 @@ const killAria = () => new Promise((r) => { const k = spawn('taskkill', ['/PID',
     return st.map((x) => x.status).join(', ');
   });
 
+  await t('pause answers at once, before aria2 is gone; Resume and Cancel right after it are obeyed', async () => {
+    const x = (await add(`${S}/trickle/quick.bin`, 'quick.bin')).id;
+    const live = async () => until(async () => { const j = await job(x); return j.status === 'running' && j.speed > 0; });
+    const [, b0] = global.abc;
+    await req('POST', `/jobs/${b0}/pause`, {}, auth);
+    await req('POST', `/jobs/${global.abc[2]}/pause`, {}, auth);
+    assert(await live(), 'never ran');
+    const at = Date.now();
+    assert((await req('POST', `/jobs/${x}/pause`, {}, auth)).status === 200, 'pause');
+    const p = await job(x); const took = Date.now() - at;
+    assert(p.status === 'paused' && p.speed === 0 && p.eta === 0, `right after pause: ${p.status} at ${p.speed} B/s`);
+    assert((await req('POST', `/jobs/${x}/resume`, {}, auth)).status === 200, 'resume right after pause');
+    assert(await live(), 'did not go on: ' + (await job(x)).status);
+    const held = (await job(x)).percent;
+    await req('POST', `/jobs/${x}/pause`, {}, auth);
+    await req('POST', `/jobs/${x}/cancel`, {}, auth);
+    assert(await until(async () => (await job(x)).status === 'cancelled'), 'cancel right after pause: ' + (await job(x)).status);
+    for (const id of [b0, global.abc[2]]) await req('POST', `/jobs/${id}/resume`, {}, auth);
+    assert(await until(async () => (await job(b0)).status === 'running' && (await job(global.abc[2])).status === 'queued'), 'the others are not back');
+    return `paused after ${took} ms${p.pausing ? ' (aria2 still closing)' : ''}, ${held}%`;
+  });
+
   await t('pause one: the waiting one starts; resume puts it back in line', async () => {
     const [a, , c] = global.abc;
     assert((await req('POST', `/jobs/${a}/pause`, {}, auth)).status === 200, 'pause');

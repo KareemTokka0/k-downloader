@@ -326,7 +326,8 @@ function showWindow(page) {
 function createTray() {
   tray = new Tray(nativeImage.createFromPath(ICON));
   tray.setToolTip('K Downloader by Kareem Waheed');
-  trayPanel.attach(tray); // hover: how many and how fast; click: the active downloads
+  tray.on('click', () => showWindow());
+  trayPanel.start(); // the downloads' own icon, only while something downloads
   const menu = () => Menu.buildFromTemplate([
     { label: 'Open K Downloader', click: () => showWindow() },
     { label: 'Downloads manager', click: () => manager.show() },
@@ -375,8 +376,15 @@ const clipWatch = require('./clipwatch.js').createClipWatch({
     if (r.status !== 200) notify('K Downloader', (r.data && r.data.error) || `Could not start ${item.name || item.url}`);
   },
 });
-// The active downloads above the clock: app/traypanel.js.
-const trayPanel = require('./traypanel.js').createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon: ICON, getLang: uiLang, showDownload: (id) => downloadWindows.show(id), showApp: () => showWindow(), showManager: () => manager.show(), log: (t) => logLine(t) });
+// The downloads' own tray icon and its panel: app/traypanel.js. The fixed id lets Windows remember where the user put
+// the icon although it comes and goes; Windows ties such an id to one program file, so only the installed app uses it.
+const DOWNLOADS_ICON_ID = '6f0c1f0e-3b7a-4c52-9d41-2a8e5b7c9d13';
+const installedHere = () => path.dirname(process.execPath).toLowerCase() === path.join(process.env.LOCALAPPDATA || '', 'Programs', 'K Downloader').toLowerCase();
+const makeDownloadsTray = () => {
+  const image = nativeImage.createFromPath(path.join(__dirname, 'tray-down.ico'));
+  return installedHere() ? new Tray(image, DOWNLOADS_ICON_ID) : new Tray(image);
+};
+const trayPanel = require('./traypanel.js').createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon: ICON, makeTray: makeDownloadsTray, getLang: uiLang, showDownload: (id) => downloadWindows.show(id), showApp: () => showWindow(), showManager: () => manager.show(), log: (t) => logLine(t) });
 ipcMain.handle('kdc:init', (e) => clipWatch.init(e.sender));
 ipcMain.handle('kdc:answer', (e, yes) => clipWatch.answer(e.sender, yes));
 
@@ -448,7 +456,7 @@ async function downloadsBusy() {
   const [j, q] = await Promise.all([api('GET', '/jobs'), api('GET', '/queue')]);
   if (j.status !== 200 || !j.data || q.status !== 200 || !q.data) return true;
   const running = new Set((q.data.queues || [{ id: 'main', running: q.data.running }]).filter((x) => x.running).map((x) => x.id));
-  const busy = (j.data.jobs || []).some((x) => ['running', 'asking'].includes(x.status)
+  const busy = (j.data.jobs || []).some((x) => ['running', 'asking'].includes(x.status) || x.pausing
     || (x.status === 'queued' && (!x.later || running.has(x.queue || 'main'))));
   if (busy) logLine('update waits: downloads are running');
   return busy;
@@ -539,6 +547,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => {
     quitting = true;
     gaming.stop();
+    trayPanel.stop();
     if (helper) helper.kill();
   });
   app.on('window-all-closed', () => { /* stays in the tray */ });

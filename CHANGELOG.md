@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.15.3 (2026-12-12)
+- **Downloads have their own tray icon, like IDM.** While something downloads, a green arrow icon appears beside the
+  clock: hover it for how many and how fast, click it for the downloads panel. It goes away when nothing downloads.
+  The app's own icon opens the app again.
+- **Pause answers at once.** When a connection writes far into a large file, Windows first fills the gap with zeros, and
+  aria2 cannot stop in the middle of that (more than 10 s for a 24 GB file on a hard disk). The app kept showing the
+  old speed until then. Now the download is paused as you press it ("Pausing…" until aria2 has closed), and Resume,
+  Cancel, Remove, Restart and a new folder work meanwhile. Cancel right after Pause is no longer ignored.
+- While the disk prepares that space the window says so, instead of standing on the old speed.
+
 ## 3.15.2 (2026-12-12)
 - **The downloads panel above the clock is no longer covered.** When the K Downloader icon is among Windows' hidden
   icons, the panel now opens beside that popup; before, the popup stayed open on top of it.

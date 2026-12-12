@@ -2,10 +2,10 @@
 // The small downloads panel above the clock (app/traypanel.js).
 const T = {
   en: { head: (n) => `${n} downloading`, none: 'Nothing is downloading now.', offline: 'Reconnecting to the downloads…', manager: 'All downloads', app: 'Open K Downloader',
-    paused: 'Paused', queued: 'In the queue', connecting: 'Connecting…', processing: 'Finishing the file…', retry: (n) => `Retrying in ${n} s`, net: (n) => `Waiting for network · ${n} s`, left: (s) => `${s} left`,
+    paused: 'Paused', pausing: 'Pausing…', diskBusy: 'Preparing space on the disk…', queued: 'In the queue', connecting: 'Connecting…', processing: 'Finishing the file…', retry: (n) => `Retrying in ${n} s`, net: (n) => `Waiting for network · ${n} s`, left: (s) => `${s} left`,
     pause: 'Pause', resume: 'Resume', window: 'Open its window' },
   ar: { head: (n) => `${n} بيحمّل`, none: 'مفيش حاجة بتتحمّل دلوقتي.', offline: 'بيرجع يتصل بالتحميلات…', manager: 'كل التحميلات', app: 'افتح K Downloader',
-    paused: 'متوقف مؤقتًا', queued: 'في الطابور', connecting: 'بيتصل…', processing: 'بيجهّز الملف…', retry: (n) => `هيجرّب تاني بعد ${n} ث`, net: (n) => `مستني الشبكة · ${n} ث`, left: (s) => `باقي ${s}`,
+    paused: 'متوقف مؤقتًا', pausing: 'بيتوقف…', diskBusy: 'بيجهّز مكان الملف على الهارد…', queued: 'في الطابور', connecting: 'بيتصل…', processing: 'بيجهّز الملف…', retry: (n) => `هيجرّب تاني بعد ${n} ث`, net: (n) => `مستني الشبكة · ${n} ث`, left: (s) => `باقي ${s}`,
     pause: 'إيقاف مؤقت', resume: 'كمّل', window: 'افتح نافذته' },
 };
 const ICONS = { pause: 'M8 5v14M16 5v14', resume: 'M7 4l13 8-13 8z', window: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6' };
@@ -34,7 +34,8 @@ function makeRow(id) {
   return r;
 }
 function stateOf(j) {
-  if (j.status === 'paused') return L.paused;
+  if (j.status === 'paused') return j.pausing ? L.pausing : L.paused;
+  if (j.diskBusy) return L.diskBusy;
   if (j.status === 'queued') return j.stage === 'retry' ? (j.waitingNetwork ? L.net(j.retryIn) : L.retry(j.retryIn)) : L.queued;
   if (j.stage === 'download') return j.speed ? speed(j.speed) : L.connecting;
   return j.stage === 'prepare' ? L.connecting : L.processing;

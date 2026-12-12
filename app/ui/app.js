@@ -737,6 +737,7 @@ let lastJobs = [];
 function jobStatusText(j) {
   if (j.status === 'queued') return 'Queued';
   if (j.status === 'cancelled') return 'Cancelled';
+  if (j.pausing) return 'Pausing…';
   if (j.status === 'paused') return j.percent ? `Paused at ${Math.floor(j.percent)}%` : 'Paused (download later)';
   // Not enough space: the helper's own sentence says how much is needed and free on which drive.
   if (j.status === 'error' && j.errorCode === 'disk' && j.error) return j.error;

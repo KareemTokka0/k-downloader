@@ -12,7 +12,7 @@ const T = {
     startThis: 'Start this queue', stopThis: 'Stop this queue', renameQueue: 'Rename…', deleteQueue: 'Delete queue', confirmDeleteQueue: (n) => `Delete the queue "${n}"? Its downloads move to the main queue.`,
     moveTo: (n) => `Move to: ${n}`, schedFor: (n) => `Scheduler — ${n}`, dropHere: 'Drop a download here to move it to this queue',
     cols: { name: 'File name', size: 'Size', progress: 'Progress', speed: 'Speed', eta: 'Time left', status: 'Status', folder: 'Folder' },
-    st: { running: 'Downloading', queued: 'Waiting', later: 'In queue', asking: 'Choose where to save', paused: 'Paused', error: 'Stopped', done: 'Done', cancelled: 'Cancelled', retry: 'Retrying' },
+    st: { running: 'Downloading', pausing: 'Pausing…', diskBusy: 'Preparing disk space…', queued: 'Waiting', later: 'In queue', asking: 'Choose where to save', paused: 'Paused', error: 'Stopped', done: 'Done', cancelled: 'Cancelled', retry: 'Retrying' },
     empty: 'Nothing here yet. Downloads caught from the browser or copied links show up in this list.',
     offline: 'K Downloader\'s helper is not answering. It restarts by itself.',
     open: 'Open', openFolder: 'Open folder', window: 'Download window', startNow: 'Start now', restart: 'Restart from the beginning',
@@ -63,7 +63,7 @@ const T = {
     startThis: 'شغّل الطابور ده', stopThis: 'وقّف الطابور ده', renameQueue: 'غيّر الاسم…', deleteQueue: 'امسح الطابور', confirmDeleteQueue: (n) => `تمسح طابور "${n}"؟ تحميلاته هتتنقل للطابور الرئيسي.`,
     moveTo: (n) => `انقله لـ: ${n}`, schedFor: (n) => `الجدولة — ${n}`, dropHere: 'اسحب تحميل هنا عشان تنقله للطابور ده',
     cols: { name: 'اسم الملف', size: 'الحجم', progress: 'التقدّم', speed: 'السرعة', eta: 'الوقت الباقي', status: 'الحالة', folder: 'الفولدر' },
-    st: { running: 'بيحمّل', queued: 'مستني', later: 'في الطابور', asking: 'اختار فين تحفظ', paused: 'متوقف مؤقتًا', error: 'وقف', done: 'خلص', cancelled: 'اتلغى', retry: 'بيحاول تاني' },
+    st: { running: 'بيحمّل', pausing: 'بيتوقف…', diskBusy: 'بيجهّز مكان على الهارد…', queued: 'مستني', later: 'في الطابور', asking: 'اختار فين تحفظ', paused: 'متوقف مؤقتًا', error: 'وقف', done: 'خلص', cancelled: 'اتلغى', retry: 'بيحاول تاني' },
     empty: 'لسه مفيش حاجة. التحميلات اللي بتتمسك من المتصفح أو الروابط اللي بتتنسخ بتظهر هنا.',
     offline: 'مساعد K Downloader مش بيرد. هيشتغل تاني لوحده.',
     open: 'افتح', openFolder: 'افتح الفولدر', window: 'شباك التحميل', startNow: 'ابدأ دلوقتي', restart: 'ابدأ من الأول',
@@ -176,7 +176,7 @@ async function refresh() {
     return {
       key: `j:${j.id}`, id: j.id, job: true, queue: j.queue || 'main', name: j.file ? baseName(j.file) : j.title, size: total,
       pct: j.status === 'done' ? 100 : Math.max(0, Math.min(100, j.percent || 0)), speed: j.status === 'running' ? j.speed : 0, eta: j.status === 'running' ? j.eta : 0,
-      status, later: j.later, stage: j.stage, folder: j.file ? dirOf(j.file) : j.out || '', file: j.file || '', category: j.category || catOf(j.title),
+      status, pausing: Boolean(j.pausing), diskBusy: Boolean(j.diskBusy), later: j.later, stage: j.stage, folder: j.file ? dirOf(j.file) : j.out || '', file: j.file || '', category: j.category || catOf(j.title),
       order: j.order || 0, at: 0, kind: j.kind, error: j.error, url: j.url || '',
       verify: j.verify || null, scan: j.scan || null, extracted: j.extracted || null, expired: Boolean(j.expired),
     };
@@ -222,6 +222,7 @@ function stText(r) {
   if (r.status === 'missing') return '—';
   if (r.status === 'queued' && r.later) return `${t('st.later')} · ${qName(qObj(r.queue))}`;
   if (r.status === 'queued' && r.stage === 'retry') return t('st.retry');
+  if (r.pausing || r.diskBusy) return t(r.pausing ? 'st.pausing' : 'st.diskBusy');
   return t(`st.${r.status}`);
 }
 

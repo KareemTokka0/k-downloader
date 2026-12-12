@@ -496,7 +496,7 @@ function saveQueue() {
   queueTimer = setTimeout(() => {
     const pending = [...jobs.values()].filter((j) => ['queued', 'running', 'asking', 'paused'].includes(j.status)).sort((a, b) => a.order - b.order).map((j) => ({
       id: j.id, url: j.url, title: j.title, option: { ...j.option, cookie: undefined }, folder: j.folder, base: j.base, videoId: j.videoId, key: j.key, force: j.force, fallbackToFile: j.fallbackToFile, attempts: j.attempts || 0,
-      paused: j.status === 'paused', later: Boolean(j.later), limit: j.limit || 0, queuePaused: Boolean(j.queuePaused), size: j.size || 0, queue: j.queue || 'main',
+      paused: j.status === 'paused' || pausingNow(j), later: Boolean(j.later), limit: j.limit || 0, queuePaused: Boolean(j.queuePaused), size: j.size || 0, queue: j.queue || 'main',
       checksum: j.checksum || null, partUrl: j.partUrl || '', gamingPaused: Boolean(j.gamingPaused),
     }));
     try { fs.writeFileSync(QUEUE_FILE, JSON.stringify(pending)); } catch { /* disk */ }
@@ -610,19 +610,32 @@ function buildArgs(job) {
 // Web pages never see file paths; a local tool with the token may ask for them.
 const wantsPaths = (req) => req.headers['x-kd-paths'] === '1';
 
+// aria2 cannot be stopped in the middle of a disk write. When a connection writes far into a large file, Windows first
+// fills the gap with zeros (a 24 GB file on a hard disk: more than 10 s for one write). So a download the user paused
+// counts as paused at once, with `pausing` until aria2 is really gone, and shows no old speed meanwhile.
+const stopping = (j) => j.status === 'running' && Boolean(j.cancelled);
+const pausingNow = (j) => stopping(j) && Boolean(j.pausing) && !j.requeue;
+const shownStatus = (j) => (j.status === 'asking' ? 'queued' : pausingNow(j) ? 'paused' : j.status);
+// aria2 reports every second; silence means it is waiting for the disk.
+const diskBusy = (j) => j.status === 'running' && !j.cancelled && j.stage === 'download' && Boolean(j.proc) && !j.simple && Boolean(j.lineAt) && Date.now() - j.lineAt > 4000;
+
+// Restart, a new folder or a new link need the old aria2 gone: wait for it a little.
+async function untilStopped(j) { for (let i = 0; i < 100 && pausingNow(j); i++) await new Promise((r) => setTimeout(r, 100)); }
+
 function publicJob(j, withPath) {
+  const still = stopping(j) || diskBusy(j);
   return {
     ...(withPath ? { file: j.file || '' } : {}),
     // Waiting for the Save-as answer shows as queued, so every client (app, extension, userscript) understands it.
-    id: j.id, title: j.title, label: j.label, status: j.status === 'asking' ? 'queued' : j.status, stage: j.status === 'asking' ? 'asking' : j.stage,
-    percent: j.percent, speed: j.speed, eta: j.eta, pass: j.pass, total: j.total || 0, kind: j.option.kind, extra: j.status === 'asking' ? 'Choose where to save it in the window that opened' : j.extra || '',
+    id: j.id, title: j.title, label: j.label, status: shownStatus(j), stage: j.status === 'asking' ? 'asking' : stopping(j) && j.requeue ? 'prepare' : j.stage, pausing: pausingNow(j), diskBusy: diskBusy(j),
+    percent: j.percent, speed: still ? 0 : j.speed, eta: still ? 0 : j.eta, pass: j.pass, total: j.total || 0, kind: j.option.kind, extra: j.status === 'asking' ? 'Choose where to save it in the window that opened' : j.extra || '',
     error: j.error, errorCode: j.errorCode, hasFile: Boolean(j.file),
     videoId: j.videoId, key: j.key, size: j.size || 0,
     category: categoryOf(j.file ? path.basename(j.file) : j.option.name || j.title, j.option.kind), order: j.order, later: Boolean(j.later), limit: j.limit || 0, queue: j.queue || 'main',
     ...(withPath ? { out: j.out || '', url: j.url } : {}),
     // For the download window's status line: seconds to the next try, and whether the site can continue a file.
     retryIn: j.status === 'queued' && j.stage === 'retry' ? Math.max(0, Math.ceil((j.notBefore - Date.now()) / 1000)) : 0,
-    waitingNetwork: j.status === 'queued' && j.stage === 'retry' && Boolean(j.netSince), connections: j.status === 'running' ? j.connections || 0 : 0, resumable: j.resumable === undefined ? null : j.resumable,
+    waitingNetwork: j.status === 'queued' && j.stage === 'retry' && Boolean(j.netSince), connections: j.status === 'running' && !stopping(j) ? j.connections || 0 : 0, resumable: j.resumable === undefined ? null : j.resumable,
     checksum: j.checksum || null, verify: j.verify || null, scan: j.scan || null, extracted: j.extracted || null, expired: j.errorCode === 'expired',
     // Not enough space: how much is needed and free, and every drive, so the app can offer one with room.
     ...(j.space ? { space: j.space, drives: drives() } : {}),
@@ -637,7 +650,7 @@ async function detailedJob(j) {
   const seg = await readSegments(j);
   if (!seg) return out;
   j.segSeen = j.segSeen || new Map();
-  const running = j.status === 'running';
+  const running = j.status === 'running' && !stopping(j);
   return { ...out, done: seg.done, segments: { total: seg.total, ranges: seg.ranges, rows: mod('segments').mark(seg.rows, j.segSeen).map((r) => ({ ...r, active: running && r.active })) } };
 }
 async function readSegments(j) {
@@ -1284,10 +1297,12 @@ async function downloadFileOnce(job) {
   job.stage = 'download';
   job.simple = null;
   job.connections = 0;
+  job.lineAt = 0;
   let httpStatus = 0;
   try {
     await runTool(job, ARIA2, args, {
       onLine: (line) => {
+        job.lineAt = Date.now();
         const st = /status=(\d{3})|errorCode=3\b/.exec(line);
         if (st) httpStatus = Number(st[1]) || 404;
         const m = line.match(/\[#\w+ ([\d.]+)(\w+)\/([\d.]+)(\w+)\((\d+)%\)(?: CN:(\d+))?(?: DL:([\d.]+)(\w+))?(?: ETA:(\S+?))?\]/);
@@ -1715,6 +1730,8 @@ async function startJob(job) {
     else if (job.status === 'error' || job.status === 'paused') rememberUnfinished(job);
     else forgetUnfinished(job.partialDir);
   }
+  if (job.removeWhenStopped && job.status !== 'queued') jobs.delete(job.id);
+  job.removeWhenStopped = false;
   pump();
 }
 
@@ -1889,13 +1906,20 @@ async function askWhere(job) {
 function pauseJob(job) {
   if (job.option.kind !== 'file') return false;
   if (job.status === 'queued') { job.status = 'paused'; pump(); return true; }
-  if (job.status !== 'running') return false;
+  if (job.status !== 'running' || pausingNow(job)) return false;
+  job.requeue = false;
   job.pausing = true;
   job.cancelled = true;
   killTree(job.proc);
   return true;
 }
 function resumeJob(job, { keepLater } = {}) {
+  // Resumed while aria2 is still finishing its last write: it goes on as soon as that one is gone.
+  if (pausingNow(job)) {
+    Object.assign(job, { pausing: false, requeue: true, attempts: 0, netSince: 0, notBefore: 0, extra: '', queuePaused: false });
+    if (!keepLater) job.later = false;
+    return true;
+  }
   if (job.status !== 'paused' && job.status !== 'error') return false;
   if (job.partialDir) forgetUnfinished(job.partialDir);
   Object.assign(job, { status: 'queued', stage: 'prepare', error: '', errorCode: '', space: null, cancelled: false, pausing: false, attempts: 0, netSince: 0, notBefore: 0, extra: '', queuePaused: false });
@@ -1929,7 +1953,7 @@ function startQueue(id) {
   const inQ = (j) => qid(queueOf(j.queue)) === k;
   q.running = true; q.startedSome = false;
   // Items the queue paused when it was stopped go on again.
-  for (const j of jobs.values()) if (inQ(j) && j.status === 'paused' && j.queuePaused) resumeJob(j, { keepLater: true });
+  for (const j of jobs.values()) if (inQ(j) && (j.status === 'paused' || pausingNow(j)) && j.queuePaused) resumeJob(j, { keepLater: true });
   saveQueueCfg();
   pump();
   // Nothing to run: it stops again at once, without a "done" (nothing was downloaded).
@@ -1940,7 +1964,7 @@ function stopQueue(id) {
   q.running = false; q.startedSome = false;
   for (const j of jobs.values()) {
     if (!j.later || qid(queueOf(j.queue)) !== k) continue;
-    if (j.status === 'running' && j.option.kind === 'file') { pauseJob(j); j.queuePaused = true; }
+    if (j.status === 'running' && j.option.kind === 'file' && pauseJob(j)) j.queuePaused = true;
   }
   saveQueueCfg();
   pump();
@@ -1955,6 +1979,8 @@ function cancelJob(job) {
     job.status = 'cancelled';
     pump();
   } else if (job.status === 'running') {
+    // Also right after Pause or a new speed limit: Cancel wins.
+    Object.assign(job, { pausing: false, requeue: false, gamingPaused: false });
     job.cancelled = true;
     killTree(job.proc);
   }
@@ -2625,6 +2651,7 @@ async function route(req, res) {
     const url = validUrl(body.url);
     if (!job) return send(res, 404, { error: 'no such job' });
     if (!url || LOCAL_URL.test(url)) return send(res, 400, { error: 'invalid url' });
+    await untilStopped(job);
     if (job.option.kind !== 'file' || !['error', 'paused', 'queued'].includes(job.status)) return send(res, 409, { error: 'This download cannot take a new link now.' });
     const dir = job.partialDir || partialDirOf(job);
     const had = partBytes(dir) > 0;
@@ -2646,6 +2673,7 @@ async function route(req, res) {
   if (m) {
     const job = jobs.get(m[1]);
     if (!job) return send(res, 404, { error: 'no such job' });
+    if (['restart', 'move', 'later', 'queue'].includes(m[2])) await untilStopped(job);
     if (m[2] === 'restart' && !restartJob(job)) return send(res, 409, { error: 'This download is running.' });
     if ((m[2] === 'up' || m[2] === 'down') && !moveInQueue(job, m[2])) return send(res, 409, { error: 'It cannot move further.' });
     if (m[2] === 'limit') {
@@ -2672,7 +2700,7 @@ async function route(req, res) {
       saveQueue();
     }
     if (m[2] === 'cancel') cancelJob(job);
-    if (m[2] === 'pause' && !pauseJob(job)) return send(res, 409, { error: 'This download cannot be paused now.' });
+    if (m[2] === 'pause' && !pausingNow(job) && !pauseJob(job)) return send(res, 409, { error: 'This download cannot be paused now.' });
     if (m[2] === 'resume' && !resumeJob(job)) return send(res, 409, { error: 'This download is not paused.' });
     // Save a stopped plain-file download somewhere else (a drive with enough space) and start it again.
     if (m[2] === 'move') {
@@ -2683,7 +2711,7 @@ async function route(req, res) {
       resumeJob(job);
     }
     if (m[2] === 'reveal') reveal(job.file || (job.out && fs.existsSync(job.out) ? job.out : null));
-    if (m[2] === 'remove' && !['queued', 'running'].includes(job.status)) jobs.delete(job.id);
+    if (m[2] === 'remove') { if (pausingNow(job)) job.removeWhenStopped = true; else if (!['queued', 'running'].includes(job.status)) jobs.delete(job.id); }
     return send(res, 200, { ok: true });
   }
   return send(res, 404, { error: 'not found' });

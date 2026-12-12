@@ -136,13 +136,13 @@ app.whenReady().then(async () => {
   });
 
   let panel; let pw;
-  await t('tray: the tooltip counts, the panel lists, pauses and opens the window', async () => {
+  await t('tray: a separate icon while it downloads; its tooltip counts, the panel lists, pauses and opens the window', async () => {
     const opened = [];
-    let tip = '';
-    const tray = { on() {}, isDestroyed: () => false, setToolTip: (s) => { tip = s; }, getBounds: () => { const a = screen.getPrimaryDisplay().bounds; return { x: a.width - 200, y: a.height - 36, width: 24, height: 24 }; } };
-    panel = createTrayPanel({ api, BrowserWindow: Hidden, ipcMain, screen, icon: path.join(ROOT, 'app', 'icon.ico'), getLang: () => settings.lang, showDownload: (x) => opened.push(x), showApp: () => opened.push('app'), showManager: () => opened.push('manager'), log: (s) => log.push(s) });
-    panel.attach(tray);
-    await panel.refreshTip();
+    let tip = ''; let made = 0; let gone = 0; const on = {};
+    const makeTray = () => { made += 1; let dead = false; return { on: (n, f) => { on[n] = f; }, isDestroyed: () => dead, destroy: () => { dead = true; gone += 1; }, setToolTip: (s) => { tip = s; }, getBounds: () => { const a = screen.getPrimaryDisplay().bounds; return { x: a.width - 200, y: a.height - 36, width: 24, height: 24 }; } }; };
+    panel = createTrayPanel({ api, BrowserWindow: Hidden, ipcMain, screen, icon: path.join(ROOT, 'app', 'icon.ico'), makeTray, getLang: () => settings.lang, showDownload: (x) => opened.push(x), showApp: () => opened.push('app'), showManager: () => opened.push('manager'), log: (s) => log.push(s) });
+    await panel.refresh();
+    assert(made === 1 && typeof on.click === 'function', `icons made: ${made}`);
     assert(/1 downloading · [\d.]+ [KM]B\/s/.test(tip), tip);
     const held = await add('second file.bin');
     await until(async () => ['running', 'queued'].includes((await api('GET', `/jobs/${held}`)).data.status));
@@ -178,8 +178,27 @@ app.whenReady().then(async () => {
     pw.emit('blur');
     assert(!pw.isVisible(), 'a click elsewhere must close it');
     assert(log.some((s) => /panel opened at/.test(s)) && log.some((s) => /kept open/.test(s)) && log.some((s) => /click elsewhere/.test(s)), log.join(' | '));
+    // Nothing running: the icon goes after a moment, but never under an open panel (its Resume button is there).
     await api('POST', `/jobs/${held}/cancel`, {});
-    return tip.replace('\n', ': ');
+    const tipWas = tip;
+    await sleep(400);
+    await panel.toggle();
+    await api('POST', `/jobs/${id}/pause`, {});
+    await sleep(4500);
+    await panel.refresh();
+    assert(gone === 0 && pw.isVisible(), 'the icon left while its panel was open');
+    panel.hide('test');
+    await panel.refresh();
+    assert(gone === 1 && panel.icon() === null, `paused, yet the icon stays (${gone})`);
+    await api('POST', `/jobs/${id}/resume`, {});
+    assert(await until(async () => { await panel.refresh(); return made === 2; }), 'no icon after Resume');
+    const real = new (require('electron').Tray)(require('electron').nativeImage.createFromPath(path.join(ROOT, 'app', 'tray-down.ico')));
+    const size = require('electron').nativeImage.createFromPath(path.join(ROOT, 'app', 'tray-down.ico')).getSize();
+    real.destroy();
+    assert(size.width > 0, 'tray-down.ico does not load');
+    panel.stop();
+    assert(gone === 2, 'the icon stays after quitting');
+    return tipWas.replace('\n', ': ');
   });
 
   await t('the same window follows the download to 100%', async () => {

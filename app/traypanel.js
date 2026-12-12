@@ -1,7 +1,7 @@
 'use strict';
-// The tray icon's downloads: hovering says how many and how fast; a click opens a small panel above the clock with
-// every active download (progress, speed, time left, pause / resume, its own window). It closes when the user
-// clicks elsewhere. With nothing to list, a click opens the app as before.
+// The downloads' own tray icon, like IDM's: there while something downloads, gone when nothing does. Hovering says how
+// many and how fast; a click opens a small panel above the clock with every active download (progress, speed, time
+// left, pause / resume, its own window). It closes when the user clicks elsewhere. The app's own icon opens the app.
 const path = require('path');
 
 const ID = /^[a-f0-9]{12}$/;
@@ -46,10 +46,16 @@ function steady(items, order) {
   return [...items].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 }
 
+const LINGER = 4000; // ms without a running download before the icon goes: one ending as the next starts never blinks
+
 const SETTLE = 600; // ms after opening in which losing the focus is Windows closing its popup, not the user
 
-function createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon, getLang, showDownload, showApp, showManager, log = () => {} }) {
+// makeTray() puts the icon in the tray and returns it.
+function createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon, makeTray, getLang, showDownload, showApp, showManager, log = () => {} }) {
   let tray = null;
+  let seenAt = 0; // when something was last downloading
+  let timers = [];
+  let checking = false;
   let win = null;
   let hiddenAt = 0;
   let last = '';
@@ -58,10 +64,31 @@ function createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon, getLang, s
   let away = 0; // since when the open panel is without the focus and the mouse
 
   const jobs = async () => { const r = await api('GET', '/jobs'); return r.status === 200 && r.data ? r.data.jobs || [] : null; };
-  async function refreshTip() {
-    const list = await jobs();
-    const tip = tooltip(list, getLang());
-    if (tray && !tray.isDestroyed() && tip !== last) { last = tip; tray.setToolTip(tip); }
+  const open = () => Boolean(win && !win.isDestroyed() && win.isVisible());
+  function show() {
+    tray = makeTray();
+    last = '';
+    tray.on('click', () => { toggle().catch((err) => log(`tray panel failed: ${err && err.message}`)); });
+    tray.on('right-click', () => { toggle().catch((err) => log(`tray panel failed: ${err && err.message}`)); });
+    log('downloads icon shown');
+  }
+  function remove(why) {
+    if (!tray) return;
+    if (!tray.isDestroyed()) tray.destroy();
+    tray = null;
+    log(`downloads icon removed (${why})`);
+  }
+  async function refresh() {
+    if (checking) return;
+    checking = true;
+    try {
+      const list = await jobs();
+      const running = (list || []).some((j) => j.status === 'running');
+      if (running) { seenAt = Date.now(); if (!tray || tray.isDestroyed()) show(); }
+      // Pausing the last one from the open panel must not take the icon and its Resume button away.
+      else if (tray && !open() && Date.now() - seenAt >= LINGER) remove(list ? 'nothing is downloading' : 'the helper does not answer');
+      if (tray && !tray.isDestroyed()) { const tip = tooltip(list, getLang()); if (tip !== last) { last = tip; tray.setToolTip(tip); } }
+    } finally { checking = false; }
   }
   const hide = (why) => {
     if (!win || win.isDestroyed() || !win.isVisible()) return;
@@ -81,8 +108,10 @@ function createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon, getLang, s
     if (p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height) { away = 0; return; }
     if (!away) away = Date.now(); else if (Date.now() - away > 5000) { away = 0; hide('left alone'); }
   }
+  let at = { x: 0, y: 0, width: 0, height: 0 }; // where the icon is, or was
   function bounds(count) {
-    const b = tray.getBounds();
+    if (tray && !tray.isDestroyed()) at = tray.getBounds();
+    const b = at;
     const area = screen.getDisplayNearestPoint({ x: b.x, y: b.y }).workArea;
     return place(b, area, { width: WIDTH, height: Math.min(CHROME + Math.max(1, Math.min(count, 5)) * ROW, area.height - 16) });
   }
@@ -102,6 +131,7 @@ function createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon, getLang, s
     if ((win && !win.isDestroyed() && win.isVisible()) || Date.now() - hiddenAt < 300) { hide('icon clicked'); return; }
     const list = active(await jobs());
     if (!list.length) { showApp(); return; }
+    if (!tray || tray.isDestroyed()) return;
     if (!win || win.isDestroyed()) { create(); await new Promise((r) => win.once('ready-to-show', r)); }
     order = [];
     away = 0;
@@ -110,7 +140,7 @@ function createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon, getLang, s
     win.webContents.send('kdt:shown');
     win.show();
     win.focus();
-    const i = tray.getBounds(); const b = win.getBounds();
+    const i = at; const b = win.getBounds();
     log(`tray panel opened at ${b.x},${b.y} ${b.width}x${b.height}; icon at ${i.x},${i.y}; focus ${win.isFocused()}`);
   }
 
@@ -121,23 +151,23 @@ function createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon, getLang, s
     const items = steady(active(list), order);
     if (list && win.isVisible()) { const b = bounds(items.length); if (b.height !== win.getBounds().height) win.setBounds(b); }
     return { lang: getLang(), offline: list === null, visible: win.isVisible(),
-      items: items.map((j) => ({ id: j.id, title: j.title, status: j.status, stage: j.stage, kind: j.kind, percent: j.percent || 0, speed: j.speed || 0, eta: j.eta || 0, size: j.total || j.size || 0, retryIn: j.retryIn || 0, waitingNetwork: Boolean(j.waitingNetwork) })) };
+      items: items.map((j) => ({ id: j.id, title: j.title, status: j.status, pausing: Boolean(j.pausing), diskBusy: Boolean(j.diskBusy), stage: j.stage, kind: j.kind, percent: j.percent || 0, speed: j.speed || 0, eta: j.eta || 0, size: j.total || j.size || 0, retryIn: j.retryIn || 0, waitingNetwork: Boolean(j.waitingNetwork) })) };
   });
   ipcMain.handle('kdt:act', async (e, id, action) => (mine(e) && ID.test(String(id)) && ['pause', 'resume'].includes(action) ? api('POST', `/jobs/${id}/${action}`, {}) : { status: 400 }));
   ipcMain.handle('kdt:window', (e, id) => { if (mine(e) && ID.test(String(id))) { hide('a window opened'); showDownload(id); } });
   ipcMain.handle('kdt:open', (e, what) => { if (!mine(e)) return; hide(String(what)); if (what === 'manager') showManager(); else if (what === 'app') showApp(); });
 
   return {
-    attach(t) {
-      tray = t;
-      tray.on('click', () => { toggle().catch((err) => log(`tray panel failed: ${err && err.message}`)); });
-      tray.on('double-click', () => { hide('double click'); showApp(); });
-      setInterval(watch, 500).unref();
-      setInterval(() => { refreshTip().catch(() => {}); }, 2000).unref();
+    start() {
+      if (timers.length) return;
+      timers = [setInterval(watch, 500), setInterval(() => { refresh().catch(() => {}); }, 1500)];
+      timers.forEach((t) => t.unref());
+      refresh().catch(() => {});
     },
-    toggle, refreshTip, hide,
+    stop() { timers.forEach(clearInterval); timers = []; remove('closing'); },
+    toggle, refresh, hide, icon: () => tray,
     window: () => win,
   };
 }
 
-module.exports = { createTrayPanel, active, tooltip, place, steady, inPopup, speedText, SETTLE };
+module.exports = { createTrayPanel, active, tooltip, place, steady, inPopup, speedText, SETTLE, LINGER };

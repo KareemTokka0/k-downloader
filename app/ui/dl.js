@@ -14,7 +14,7 @@ const T = {
     spaceErr: (need, d, free) => `Not enough space on ${d}: this download needs ${need} and only ${free} is free. Free some space, or save it on another drive.`,
     pickFolder: 'Choose a folder to save in.',
     dupText: 'A file with this name is already in this folder.', dupRename: 'Rename the new one', dupOver: 'Overwrite it', dupOpen: 'Open the existing one', willOverwrite: 'The existing file will be replaced.',
-    starting: 'Starting...', asking: 'Waiting for your answer', queued: 'In the queue', running: 'Downloading', paused: 'Paused',
+    starting: 'Starting...', asking: 'Waiting for your answer', queued: 'In the queue', running: 'Downloading', paused: 'Paused', pausing: 'Pausing…', diskBusy: 'Preparing space on the disk…',
     done: 'Done', cancelled: 'Cancelled', error: 'Stopped', gone: 'This download was removed from the list.', offline: 'Reconnecting to the download…',
     receiving: 'Receiving data', connecting: 'Connecting…', processing: 'Finishing the file…', stalled: 'Waiting for network', retryIn: (n) => `Retrying in ${n} s`, netRetry: (n) => `Waiting for network · retrying in ${n} s`,
     resumable: 'Resume capability', yes: 'Yes', no: 'No', conns: 'Connections', colN: '#', colDone: 'Downloaded', colInfo: 'Info',
@@ -47,7 +47,7 @@ const T = {
     spaceErr: (need, d, free) => `المساحة مش كفاية على ${d}: التحميل محتاج ${need} والفاضي ${free} بس. فضّي مساحة أو احفظه على قرص تاني.`,
     pickFolder: 'اختار فولدر تحفظ فيه.',
     dupText: 'فيه ملف بنفس الاسم في الفولدر ده.', dupRename: 'سمّي الجديد اسم تاني', dupOver: 'استبدل القديم', dupOpen: 'افتح الموجود', willOverwrite: 'الملف القديم هيتبدّل.',
-    starting: 'بيبدأ...', asking: 'مستني ردّك', queued: 'في الطابور', running: 'بيحمّل', paused: 'متوقف مؤقتًا',
+    starting: 'بيبدأ...', asking: 'مستني ردّك', queued: 'في الطابور', running: 'بيحمّل', paused: 'متوقف مؤقتًا', pausing: 'بيتوقف…', diskBusy: 'بيجهّز مكان الملف على الهارد…',
     done: 'خلص', cancelled: 'اتلغى', error: 'وقف', gone: 'التحميل ده اتشال من القايمة.', offline: 'بيرجع يتصل بالتحميل…',
     receiving: 'بيستقبل البيانات', connecting: 'بيتصل…', processing: 'بيجهّز الملف…', stalled: 'مستني الشبكة', retryIn: (n) => `هيجرّب تاني بعد ${n} ث`, netRetry: (n) => `مستني الشبكة · هيجرّب تاني بعد ${n} ث`,
     resumable: 'ينفع يكمّل بعد التوقف', yes: 'أيوه', no: 'لأ', conns: 'الاتصالات', colN: '#', colDone: 'اتنزّل', colInfo: 'الحالة',
@@ -265,6 +265,8 @@ function stateText(j) {
     if (j.stage === 'retry') return j.waitingNetwork ? t('netRetry', j.retryIn) : t('retryIn', j.retryIn);
     return t('queued');
   }
+  if (j.pausing) return t('pausing');
+  if (j.diskBusy) return t('diskBusy');
   if (j.status === 'running') {
     if (j.stage === 'prepare') return t('connecting');
     if (j.stage !== 'download') return t('processing');
@@ -350,7 +352,7 @@ function renderProgress() {
   $('resumable').className = j.resumable === false ? 'warn' : '';
   drawGraph(j);
   drawSegments(j);
-  const stopped = j.kind === 'file' && (j.status === 'error' || j.status === 'paused');
+  const stopped = j.kind === 'file' && (j.status === 'error' || j.status === 'paused') && !j.pausing;
   if (!stopped) target = '';
   const dir = target || j.out || '';
   $('where').textContent = j.status === 'done' && j.file ? t('savedIn', j.file) : target ? t('chosen', target) : j.out ? t('savingIn', j.out) : '';

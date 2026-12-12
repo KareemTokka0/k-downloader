@@ -7,8 +7,9 @@
 const { BrowserWindow, ipcMain, dialog, shell, app } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const { findAgain, identity } = require('./jobfind.js');
 
-module.exports = function createDownloadWindows({ api, getSettings, saveSettings, icon }) {
+module.exports = function createDownloadWindows({ api, getSettings, saveSettings, icon, log }) {
   const wins = new Map(); // job id -> { win, params, answer }
 
   const lang = () => {
@@ -46,20 +47,22 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
       return known;
     }
     const win = new BrowserWindow({
-      width: 560, height: 520, minWidth: 480, minHeight: 420, show: false, resizable: true, maximizable: false, fullscreenable: false,
+      width: 600, height: 660, minWidth: 480, minHeight: 420, show: false, resizable: true, maximizable: false, fullscreenable: false,
       backgroundColor: '#17181b', icon, title: 'K Downloader', autoHideMenuBar: true,
       // In front of the browser that started it, until the user has answered.
       alwaysOnTop: Boolean(answer),
       webPreferences: { preload: path.join(__dirname, 'dl-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
-    const entry = { win, params: params || { id }, answer };
+    // id: the download this window follows now. It changes when the same download comes back under another id.
+    const p = params || { id };
+    const entry = { id, win, params: p, answer, known: p.url ? { url: p.url, title: p.name || p.title || '', out: p.dir || '', file: '', kind: p.kind === 'file' ? 'file' : '' } : null };
     wins.set(id, entry);
     win.loadFile(path.join(__dirname, 'ui', 'dl.html'), { query: { id } });
     win.once('ready-to-show', () => front(entry));
     win.on('focus', () => win.flashFrame(false));
     // Closing the window before answering is Cancel, like closing a Save-as box.
     win.on('closed', () => {
-      wins.delete(id);
+      if (wins.get(entry.id) === entry) wins.delete(entry.id);
       if (entry.answer) { const a = entry.answer; entry.answer = null; a({ cancel: true }); }
     });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -109,21 +112,39 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
     return name;
   });
   ipcMain.handle('kdw:openExisting', (e, dir, name) => { if (entryOf(e) && typeof dir === 'string' && path.isAbsolute(dir) && safeName(name) && fs.existsSync(path.join(dir, name))) shell.openPath(path.join(dir, name)); });
-  ipcMain.handle('kdw:job', async (e, id) => {
-    if (!/^[a-f0-9]{12}$/.test(String(id))) return null;
-    const r = await api('GET', `/jobs/${id}`);
-    return r.status === 200 ? r.data : { status: r.status === 0 ? 'offline' : 'gone' };
+  // The window's download, whatever its id is now: when the id is gone (the helper restarted), the same download is
+  // looked for by its link or its file, and the window goes on with it.
+  ipcMain.handle('kdw:job', async (e) => {
+    const x = entryOf(e);
+    if (!x) return null;
+    let r = await api('GET', `/jobs/${x.id}`);
+    if (r.status === 404) {
+      const list = await api('GET', '/jobs');
+      const j = list.status === 200 && list.data ? findAgain(list.data.jobs, x.known) : null;
+      if (list.status !== 200) return { status: 'offline' };
+      if (!j || !/^[a-f0-9]{12}$/.test(j.id)) return { status: 'gone' };
+      if (log) log(`download window: ${x.id} is ${j.id} now`);
+      if (wins.get(x.id) === x) wins.delete(x.id);
+      x.id = j.id;
+      if (!wins.has(j.id)) wins.set(j.id, x);
+      r = await api('GET', `/jobs/${j.id}`);
+    }
+    if (r.status !== 200) return { status: r.status === 404 ? 'gone' : 'offline' };
+    x.known = identity(r.data);
+    return r.data;
   });
   ipcMain.handle('kdw:disk', async () => { const r = await api('GET', '/disk'); return (r.data && r.data.drives) || []; });
-  ipcMain.handle('kdw:act', async (e, id, action, body) => {
-    if (!/^[a-f0-9]{12}$/.test(String(id)) || !['pause', 'resume', 'cancel', 'move', 'reveal'].includes(action)) return { status: 400 };
-    return api('POST', `/jobs/${id}/${action}`, body || {});
+  ipcMain.handle('kdw:act', async (e, action, body) => {
+    const x = entryOf(e);
+    if (!x || !['pause', 'resume', 'cancel', 'move', 'reveal'].includes(action)) return { status: 400 };
+    return api('POST', `/jobs/${x.id}/${action}`, body || {});
   });
   // K7: a fresh link for a download whose file-host link expired. The helper checks the new link's size against
   // the job's (409 { error: 'size', size } when it is another file) and resumes from the partial.
-  ipcMain.handle('kdw:refreshUrl', async (e, id, url) => {
-    if (!entryOf(e) || !/^[a-f0-9]{12}$/.test(String(id)) || typeof url !== 'string' || url.length > 8192 || !/^https?:\/\/\S+$/i.test(url.trim())) return { status: 400, data: { error: 'bad url' } };
-    return api('POST', `/jobs/${id}/url`, { url: url.trim() });
+  ipcMain.handle('kdw:refreshUrl', async (e, url) => {
+    const x = entryOf(e);
+    if (!x || typeof url !== 'string' || url.length > 8192 || !/^https?:\/\/\S+$/i.test(url.trim())) return { status: 400, data: { error: 'bad url' } };
+    return api('POST', `/jobs/${x.id}/url`, { url: url.trim() });
   });
   ipcMain.handle('kdw:openFile', (e, file) => { if (file && fs.existsSync(file)) shell.openPath(file); });
   ipcMain.handle('kdw:showFile', (e, file, dir) => {

@@ -1,0 +1,209 @@
+'use strict';
+// Runs inside Electron (started by window-test.js): the real download window and tray panel, drawn off screen, with a
+// real helper on its own port and data folder. Regression for the frozen window (Karim, 2026-12-11): the helper
+// restarts in the middle of a throttled download and the open window must follow the same download to 100%.
+const { app, ipcMain, screen } = require('electron');
+const electron = require('electron');
+const { spawn, execFileSync } = require('child_process');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const NODE = path.join(ROOT, 'bin', 'node.exe');
+const PORT = 17696;
+const BASE = fs.mkdtempSync(path.join(os.tmpdir(), 'kd-window-'));
+const DATA = path.join(BASE, 'data');
+const OUT = path.join(BASE, 'out');
+const SHOTS = process.env.KD_SHOTS || path.join(BASE, 'shots');
+fs.mkdirSync(DATA, { recursive: true });
+fs.mkdirSync(SHOTS, { recursive: true });
+app.setPath('userData', path.join(BASE, 'electron'));
+app.disableHardwareAcceleration();
+app.on('window-all-closed', () => {});
+
+// Every window is drawn off screen: nothing appears on the desktop and nothing takes the focus.
+class Hidden extends electron.BrowserWindow {
+  static all = new Set();
+  constructor(o) { super({ ...o, show: false, skipTaskbar: true, alwaysOnTop: false, webPreferences: { ...o.webPreferences, offscreen: true } }); this.shown = false; Hidden.all.add(this); this.on('closed', () => Hidden.all.delete(this)); }
+  show() { this.shown = true; } focus() {} moveTop() {} flashFrame() {} setAlwaysOnTop() {} isVisible() { return this.shown; } hide() { this.shown = false; }
+}
+const Module = require('module');
+const load = Module._load;
+Module._load = function (name, ...rest) {
+  if (name !== 'electron') return load.call(this, name, ...rest);
+  return new Proxy(electron, { get: (t, k) => (k === 'BrowserWindow' ? Hidden : k === 'app' ? new Proxy(app, { get: (a, n) => (n === 'focus' ? () => {} : typeof a[n] === 'function' ? a[n].bind(a) : a[n]) }) : t[k]) });
+};
+
+const results = [];
+const t = async (name, fn) => { try { const r = await fn(); results.push(true); console.log('PASS ', name, r ? `— ${r}` : ''); } catch (e) { results.push(false); console.log('FAIL ', name, '—', e && e.message); } };
+const assert = (c, m) => { if (!c) throw new Error(m || 'assertion failed'); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await sleep(200); } };
+
+// 24 MB; every connection gets about 100 KB/s; ranges honoured.
+const TOTAL = 24 * 1024 * 1024;
+let rate = 10240;
+const files = http.createServer((req, res) => {
+  const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+  const a = range ? Number(range[1]) : 0; const b = range && range[2] ? Number(range[2]) : TOTAL - 1;
+  res.writeHead(range ? 206 : 200, { 'Content-Length': b - a + 1, 'Accept-Ranges': 'bytes', 'Content-Type': 'application/octet-stream', ...(range ? { 'Content-Range': `bytes ${a}-${b}/${TOTAL}` } : {}) });
+  if (req.method === 'HEAD') { res.end(); return; }
+  let at = a;
+  const timer = setInterval(() => { if (res.destroyed) { clearInterval(timer); return; } const n = Math.min(rate, b - at + 1); at += n; res.write(Buffer.alloc(n, 7)); if (at > b) { clearInterval(timer); res.end(); } }, 100);
+});
+
+let helper = null;
+const token = () => { try { return fs.readFileSync(path.join(DATA, 'pairing-code.txt'), 'utf8').trim(); } catch { return ''; } };
+function api(method, route, body) {
+  return new Promise((resolve) => {
+    const data = body ? JSON.stringify(body) : null;
+    const r = http.request({ host: '127.0.0.1', port: PORT, path: route, method, timeout: 20000, headers: { 'Content-Type': 'application/json', 'X-KD-Token': token(), 'X-KD-Paths': '1', ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) } }, (res) => {
+      let s = ''; res.on('data', (d) => { s += d; }); res.on('end', () => { let j = {}; try { j = JSON.parse(s); } catch { /* status tells */ } resolve({ status: res.statusCode, data: j }); });
+    });
+    r.on('error', () => resolve({ status: 0, data: {} })); if (data) r.write(data); r.end();
+  });
+}
+async function startHelper() {
+  helper = spawn(NODE, [path.join(ROOT, 'helper', 'server.js')], { env: { ...process.env, KD_PORT: String(PORT), KD_DATA: DATA, KD_OUT: OUT, KD_PROJECTS: '', KD_ASK: '0', KD_PARTIALS: 'beside', KD_KEEP_DAYS: '3' }, stdio: 'ignore', windowsHide: true });
+  assert(await until(async () => (await api('GET', '/health')).status === 200), 'helper did not start');
+}
+// Only this test's own helper and its children.
+const killHelper = () => { try { execFileSync('taskkill', ['/PID', String(helper.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch { /* gone */ } };
+
+app.whenReady().then(async () => {
+  const settings = { lang: 'en', out: OUT };
+  const log = [];
+  const save = (p) => Object.assign(settings, p);
+  const windows = require('../app/dlwindow.js')({ api, getSettings: () => settings, saveSettings: save, icon: path.join(ROOT, 'app', 'icon.ico'), log: (s) => log.push(s) });
+  const { createTrayPanel } = require('../app/traypanel.js');
+  const winOf = () => [...Hidden.all].find((w) => /dl\.html/.test(w.webContents.getURL()));
+  const see = (w) => w.webContents.executeJavaScript(`({ title: document.getElementById('title').textContent, state: document.getElementById('state').textContent, done: document.getElementById('done').textContent, speed: document.getElementById('speed').textContent, eta: document.getElementById('eta').textContent, res: document.getElementById('resumable').textContent, rows: document.querySelectorAll('#conns-body tr').length, live: document.querySelectorAll('#conns-body tr.on').length, ranges: document.querySelectorAll('#segs-g .got').length, graph: !document.getElementById('graph-box').hidden, stale: document.getElementById('progress').classList.contains('stale'), buttons: [...document.querySelectorAll('#buttons button')].map((b) => b.textContent) })`);
+  const shot = async (w, name) => { await sleep(300); fs.writeFileSync(path.join(SHOTS, `${name}.png`), (await w.webContents.capturePage()).toPNG()); };
+  const pctOf = (s) => Number((/(\d+)%/.exec(s.state) || [])[1] || 0);
+  await new Promise((r) => files.listen(18096, '127.0.0.2', r));
+  await startHelper();
+  await api('POST', '/queue/config', { scanAfter: false });
+  const add = async (name) => (await api('POST', '/download', { url: `http://127.0.0.2:18096/${name}`, title: name, option: { kind: 'file', name } })).data.id;
+  let w; let id;
+
+  await t('the window shows speed, graph, connections, pieces and "Resume capability"', async () => {
+    id = await add('kd window test.bin');
+    windows.show(id);
+    w = await until(winOf);
+    const s = await until(async () => { const x = await see(w); return x.rows > 1 && x.live > 1 && x.graph && /Receiving data/.test(x.state) && x; });
+    assert(s, JSON.stringify(await see(w)));
+    assert(/\/s$/.test(s.speed) && s.res === 'Yes' && s.ranges > 1, JSON.stringify(s));
+    assert(s.buttons.includes('Pause') && s.buttons.includes('Cancel'), s.buttons.join());
+    const j = (await api('GET', `/jobs/${id}`)).data;
+    assert(j.segments.ranges.reduce((n, [a, b]) => n + b - a, 0) === j.done, 'pieces and bytes disagree');
+    await sleep(4000);
+    await shot(w, 'window-downloading-en');
+    return `${s.state}, ${s.rows} connections, ${s.ranges} pieces`;
+  });
+
+  for (const [label, keepId] of [['restart of the helper, same id', true], ['restart that changes the id (older queue file)', false]]) {
+    await t(`${label}: no old speed while it is down, then the same download goes on`, async () => {
+      const before = await see(w);
+      killHelper();
+      const down = await until(async () => { const x = await see(w); return x.stale && x; }, 8000);
+      assert(down, `still looks live: ${JSON.stringify(await see(w))}`);
+      assert(down.speed === '—' && down.eta === '—' && !down.graph && !/no longer|removed/.test(down.state), JSON.stringify(down));
+      if (keepId) await shot(w, 'window-reconnecting-en');
+      const q = JSON.parse(fs.readFileSync(path.join(DATA, 'queue.json'), 'utf8'));
+      assert(q.length === 1 && q[0].id, 'the id is not on disk');
+      if (!keepId) { delete q[0].id; fs.writeFileSync(path.join(DATA, 'queue.json'), JSON.stringify(q)); }
+      await startHelper();
+      const now = (await api('GET', '/jobs')).data.jobs[0].id;
+      assert((now === id) === keepId, `id ${id} -> ${now}`);
+      id = now;
+      const back = await until(async () => { const x = await see(w); return !x.stale && /Receiving data/.test(x.state) && x.speed !== '—' && x; });
+      assert(back, JSON.stringify(await see(w)));
+      assert(pctOf(back) >= pctOf(before) - 8, `went back from ${before.state} to ${back.state}`);
+      return `${before.state} -> ${down.state} -> ${back.state}`;
+    });
+  }
+
+  await t('Pause and Resume from the window reach the download under its new id', async () => {
+    const press = (n) => w.webContents.executeJavaScript(`[...document.querySelectorAll('#buttons button')].find((b) => b.textContent === ${JSON.stringify(n)}).click()`);
+    await press('Pause');
+    const p = await until(async () => { const x = await see(w); return x.state === 'Paused' && x; });
+    assert(p && p.speed === '—', JSON.stringify(await see(w)));
+    await shot(w, 'window-paused-en');
+    await press('Resume');
+    assert(await until(async () => /Receiving/.test((await see(w)).state)), 'did not resume');
+  });
+
+  let panel; let pw;
+  await t('tray: the tooltip counts, the panel lists, pauses and opens the window', async () => {
+    const opened = [];
+    let tip = '';
+    const tray = { on() {}, isDestroyed: () => false, setToolTip: (s) => { tip = s; }, getBounds: () => { const a = screen.getPrimaryDisplay().bounds; return { x: a.width - 200, y: a.height - 36, width: 24, height: 24 }; } };
+    panel = createTrayPanel({ api, BrowserWindow: Hidden, ipcMain, screen, icon: path.join(ROOT, 'app', 'icon.ico'), getLang: () => settings.lang, showDownload: (x) => opened.push(x), showApp: () => opened.push('app'), showManager: () => opened.push('manager') });
+    panel.attach(tray);
+    await panel.refreshTip();
+    assert(/1 downloading · [\d.]+ [KM]B\/s/.test(tip), tip);
+    const held = await add('second file.bin');
+    await until(async () => ['running', 'queued'].includes((await api('GET', `/jobs/${held}`)).data.status));
+    await panel.toggle();
+    pw = panel.window();
+    const n = await until(async () => { const c = await pw.webContents.executeJavaScript('document.querySelectorAll(".row").length'); return c === 2 && c; });
+    assert(n, 'rows');
+    await sleep(2500);
+    await shot(pw, 'tray-panel-en');
+    const click = (i, k) => pw.webContents.executeJavaScript(`document.querySelectorAll('.row')[${i}].querySelectorAll('.acts button')[${k}].click()`);
+    await click(0, 0);
+    assert(await until(async () => (await api('GET', `/jobs/${id}`)).data.status === 'paused'), 'pause from the panel');
+    await sleep(1500);
+    settings.lang = 'ar';
+    await sleep(1500);
+    await shot(pw, 'tray-panel-ar');
+    settings.lang = 'en';
+    const at = await pw.webContents.executeJavaScript(`[...document.querySelectorAll('.row')].findIndex((r) => r.querySelector('.name').textContent === 'kd window test.bin')`);
+    await click(at, 0);
+    assert(await until(async () => (await api('GET', `/jobs/${id}`)).data.status !== 'paused'), 'resume from the panel');
+    await click(0, 1);
+    assert(await until(() => opened.length > 0, 3000), 'open its window');
+    await api('POST', `/jobs/${held}/cancel`, {});
+    return tip.replace('\n', ': ');
+  });
+
+  await t('the same window follows the download to 100%', async () => {
+    await w.webContents.executeJavaScript("document.getElementById('lang').click()");
+    await sleep(2500);
+    await shot(w, 'window-downloading-ar');
+    await w.webContents.executeJavaScript("document.getElementById('lang').click()");
+    rate = 200000;
+    const s = await until(async () => { const x = await see(w); return x.state === 'Done' && x; }, 60000);
+    assert(s, JSON.stringify(await see(w)));
+    assert(fs.statSync(path.join(OUT, 'kd window test.bin')).size === TOTAL, 'size');
+    await shot(w, 'window-done-en');
+    killHelper();
+    await sleep(2500);
+    assert((await see(w)).state === 'Done', 'a finished download stays finished');
+    await startHelper();
+    return `${s.done}; ${log.length} re-attach`;
+  });
+
+  await t('a download really removed says so, after a short wait', async () => {
+    rate = 10240;
+    w.close();
+    const x = await add('gone.bin');
+    windows.show(x);
+    w = await until(winOf);
+    await until(async () => /Receiving/.test((await see(w)).state));
+    await api('POST', `/jobs/${x}/pause`, {});
+    await until(async () => (await api('GET', `/jobs/${x}`)).data.status === 'paused');
+    await api('POST', `/jobs/${x}/remove`, {});
+    const s = await until(async () => { const y = await see(w); return /removed/.test(y.state) && y; }, 15000);
+    assert(s && s.speed === '—', JSON.stringify(await see(w)));
+  });
+
+  killHelper();
+  console.log(`\n${results.filter(Boolean).length}/${results.length} passed`);
+  await sleep(500);
+  if (!process.env.KD_SHOTS) { try { fs.rmSync(path.join(BASE, 'out'), { recursive: true, force: true }); } catch { /* temp */ } }
+  app.exit(results.every(Boolean) ? 0 : 1);
+});
+setTimeout(() => { console.log('FAIL  timed out'); try { killHelper(); } catch { /* none */ } app.exit(1); }, 240000);

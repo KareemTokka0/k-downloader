@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.15.1 (2026-12-12)
+- **The download window no longer freezes.** When the helper restarted, a running download came back under a new id
+  and its window stayed on the old numbers, saying it was no longer in the list. Downloads now keep their id, and a
+  window that loses its download finds it again by its link or file. While there is no news it says “Reconnecting”
+  and shows no speed or time left.
+- **More in the download window, like IDM:** a clear status (Receiving data / Waiting for network / Retrying in N s /
+  Paused), “Resume capability”, the speed of the last minute, the pieces of the file, and a row for each connection.
+- **Downloads above the clock.** Hover the tray icon for “N downloading · X MB/s”; click it for a small panel with
+  every active download: progress, speed, time left, pause / resume, and its own window.
+- **A lost connection never starts a large file over.** When the connection dropped, the fallback for hosts that
+  refuse several connections deleted the parts already downloaded; they are now always kept.
+
 ## 3.15.0 (2026-12-11)
 - **Left alone for days.** A lost connection (Wi-Fi gone, line down, the PC slept) is waited out for up to a day,
   trying again after 10 s, 30 s, 1, 2, then every 5 minutes; waking from sleep tries at once. An update that is

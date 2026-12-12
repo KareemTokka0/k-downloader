@@ -495,7 +495,7 @@ function saveQueue() {
   clearTimeout(queueTimer);
   queueTimer = setTimeout(() => {
     const pending = [...jobs.values()].filter((j) => ['queued', 'running', 'asking', 'paused'].includes(j.status)).sort((a, b) => a.order - b.order).map((j) => ({
-      url: j.url, title: j.title, option: { ...j.option, cookie: undefined }, folder: j.folder, base: j.base, videoId: j.videoId, key: j.key, force: j.force, fallbackToFile: j.fallbackToFile, attempts: j.attempts || 0,
+      id: j.id, url: j.url, title: j.title, option: { ...j.option, cookie: undefined }, folder: j.folder, base: j.base, videoId: j.videoId, key: j.key, force: j.force, fallbackToFile: j.fallbackToFile, attempts: j.attempts || 0,
       paused: j.status === 'paused', later: Boolean(j.later), limit: j.limit || 0, queuePaused: Boolean(j.queuePaused), size: j.size || 0, queue: j.queue || 'main',
       checksum: j.checksum || null, partUrl: j.partUrl || '', gamingPaused: Boolean(j.gamingPaused),
     }));
@@ -508,7 +508,7 @@ function restoreQueue() {
   if (!Array.isArray(saved)) return 0;
   for (const s of saved) {
     if (!s || !validUrl(s.url) || !s.option || typeof s.option !== 'object') continue;
-    const job = createJob(s.url, s.title, s.option, { folder: s.folder, base: s.base, videoId: s.videoId, key: s.key, force: s.force, fallbackToFile: s.fallbackToFile, hold: true });
+    const job = createJob(s.url, s.title, s.option, { folder: s.folder, base: s.base, videoId: s.videoId, key: s.key, force: s.force, fallbackToFile: s.fallbackToFile, hold: true, id: s.id });
     job.attempts = Number(s.attempts) || 0;
     job.later = s.later === true;
     job.queue = qid(queueOf(s.queue));
@@ -519,7 +519,10 @@ function restoreQueue() {
     if (validUrl(s.partUrl)) job.partUrl = s.partUrl;
     job.extra = 'resumed after restart';
     // A paused file keeps its place and its parts; it is not also listed as an unfinished leftover.
-    if (job.option.kind === 'file') { job.partialDir = partialDirOf(job); forgetUnfinished(job.partialDir); }
+    if (job.option.kind === 'file') {
+      job.partialDir = partialDirOf(job); forgetUnfinished(job.partialDir);
+      readSegments(job).then((seg) => { if (seg && job.status !== 'running') { job.total = seg.total; job.percent = Math.floor((seg.done / seg.total) * 100); } });
+    }
     // Paused only for a game that is over now (the helper restarted): it goes on.
     job.status = s.paused && s.gamingPaused !== true ? 'paused' : 'queued';
   }
@@ -617,10 +620,32 @@ function publicJob(j, withPath) {
     videoId: j.videoId, key: j.key, size: j.size || 0,
     category: categoryOf(j.file ? path.basename(j.file) : j.option.name || j.title, j.option.kind), order: j.order, later: Boolean(j.later), limit: j.limit || 0, queue: j.queue || 'main',
     ...(withPath ? { out: j.out || '', url: j.url } : {}),
+    // For the download window's status line: seconds to the next try, and whether the site can continue a file.
+    retryIn: j.status === 'queued' && j.stage === 'retry' ? Math.max(0, Math.ceil((j.notBefore - Date.now()) / 1000)) : 0,
+    waitingNetwork: j.status === 'queued' && j.stage === 'retry' && Boolean(j.netSince), connections: j.status === 'running' ? j.connections || 0 : 0, resumable: j.resumable === undefined ? null : j.resumable,
     checksum: j.checksum || null, verify: j.verify || null, scan: j.scan || null, extracted: j.extracted || null, expired: j.errorCode === 'expired',
     // Not enough space: how much is needed and free, and every drive, so the app can offer one with room.
     ...(j.space ? { space: j.space, drives: drives() } : {}),
   };
+}
+
+// One download with what each of its connections has done (the download window asks every second).
+async function detailedJob(j) {
+  const out = publicJob(j, true);
+  if (j.option.kind !== 'file' || !['running', 'paused', 'queued', 'error'].includes(j.status)) return out;
+  if (j.simple) return { ...out, done: j.simple.got, segments: { total: j.total, ranges: j.simple.got ? [[0, j.simple.got]] : [], rows: j.status === 'running' ? [{ from: 0, at: j.simple.got, bytes: j.simple.got, active: j.speed > 0 }] : [] } };
+  const seg = await readSegments(j);
+  if (!seg) return out;
+  j.segSeen = j.segSeen || new Map();
+  const running = j.status === 'running';
+  return { ...out, done: seg.done, segments: { total: seg.total, ranges: seg.ranges, rows: mod('segments').mark(seg.rows, j.segSeen).map((r) => ({ ...r, active: running && r.active })) } };
+}
+async function readSegments(j) {
+  const dir = j.partialDir || partialDirOf(j);
+  try {
+    const name = (await fs.promises.readdir(dir)).find((n) => n.endsWith('.aria2'));
+    return name ? mod('segments').parse(await fs.promises.readFile(path.join(dir, name))) : null;
+  } catch { return null; }
 }
 
 function handleLine(job, line) {
@@ -701,8 +726,9 @@ function dirSize(d) {
 }
 
 // The size of a plain file before downloading it: HEAD, or a one-byte GET when HEAD is refused. 0 = unknown.
-const headSize = (job) => sizeOf(job.url, job.option);
-async function sizeOf(url, option) {
+// onRanges hears whether the site says it can continue a file (Accept-Ranges).
+const headSize = (job) => sizeOf(job.url, job.option, (yes) => { job.resumable = yes; });
+async function sizeOf(url, option, onRanges = () => {}) {
   const headers = { 'User-Agent': BROWSER_UA, ...(option.referer ? { Referer: option.referer } : {}), ...(option.cookie ? { Cookie: option.cookie } : {}) };
   const ask = async (method, extra) => {
     const r = await fetch(url, { method, headers: { ...headers, ...extra }, redirect: 'follow', signal: AbortSignal.timeout(8000) });
@@ -711,11 +737,16 @@ async function sizeOf(url, option) {
   };
   let n = 0;
   const h = await ask('HEAD', {}).catch(() => null);
-  if (h && h.ok) n = Number(h.headers.get('content-length')) || 0;
+  if (h && h.ok) {
+    n = Number(h.headers.get('content-length')) || 0;
+    const ranges = String(h.headers.get('accept-ranges') || '').toLowerCase();
+    if (ranges === 'bytes') onRanges(true); else if (ranges === 'none') onRanges(false);
+  }
   if (!n) {
     const g = await ask('GET', { Range: 'bytes=0-0' }).catch(() => null);
     const m = g && /\/(\d+)\s*$/.exec(g.headers.get('content-range') || '');
     if (m) n = Number(m[1]);
+    if (g && g.status === 206) onRanges(true); else if (g && g.status === 200) onRanges(false);
   }
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
@@ -1117,6 +1148,9 @@ async function simpleDownload(job, dir) {
   const name = (job.option.name || (disposition && decodeURIComponent(disposition[1])) || fromUrl || 'download').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim() || 'download';
   job.total = Number(res.headers.get('content-length')) || 0;
   const out = fs.createWriteStream(path.join(dir, name));
+  job.simple = { got: 0 };
+  job.connections = 1;
+  job.resumable = false;
   let got = 0;
   const started = Date.now();
   try {
@@ -1124,6 +1158,7 @@ async function simpleDownload(job, dir) {
       if (job.cancelled) throw Object.assign(new Error('cancelled'), { code: 'cancelled' });
       out.write(chunk);
       got += chunk.length;
+      job.simple.got = got;
       job.percent = job.total ? Math.min(99, (got / job.total) * 100) : 0;
       job.speed = Math.round(got / Math.max(0.5, (Date.now() - started) / 1000));
     }
@@ -1247,18 +1282,22 @@ async function downloadFileOnce(job) {
   if (option.cookie) args.push(`--header=Cookie: ${option.cookie}`);
   args.push('--', job.url);
   job.stage = 'download';
+  job.simple = null;
+  job.connections = 0;
   let httpStatus = 0;
   try {
     await runTool(job, ARIA2, args, {
       onLine: (line) => {
         const st = /status=(\d{3})|errorCode=3\b/.exec(line);
         if (st) httpStatus = Number(st[1]) || 404;
-        const m = line.match(/\[#\w+ ([\d.]+)(\w+)\/([\d.]+)(\w+)\((\d+)%\)(?: CN:\d+)?(?: DL:([\d.]+)(\w+))?(?: ETA:(\S+?))?\]/);
+        const m = line.match(/\[#\w+ ([\d.]+)(\w+)\/([\d.]+)(\w+)\((\d+)%\)(?: CN:(\d+))?(?: DL:([\d.]+)(\w+))?(?: ETA:(\S+?))?\]/);
         if (!m) return;
+        job.connections = Number(m[6]) || 0;
+        if (job.connections > 1) job.resumable = true;
         job.percent = Number(m[5]);
         job.total = toBytes(m[3], m[4]);
-        job.speed = m[6] ? toBytes(m[6], m[7]) : 0;
-        job.eta = etaSeconds(m[8]);
+        job.speed = m[7] ? toBytes(m[7], m[8]) : 0;
+        job.eta = etaSeconds(m[9]);
       },
     });
   } catch (e) {
@@ -1267,6 +1306,8 @@ async function downloadFileOnce(job) {
     // A file host's link that dies after bytes were written has expired: the parts stay for a fresh link (K7),
     // instead of the plain-request retry below, which would start over.
     if ([403, 404, 410].includes(httpStatus) && partBytes(dir) > 0) throw Object.assign(new Error(`The link expired (HTTP ${httpStatus}). Paste a fresh link to continue from where it stopped.`), { code: 'expired' });
+    // The plain request below starts the file over: never when a lost connection left parts worth keeping.
+    if ((e.code === 'network' || e.code === 'ratelimit') && partBytes(dir) > 1024 * 1024) throw e;
     // Some hosts refuse aria2's ranged, multi-connection requests, or answer 404 to a request without the right
     // Referer; a plain single request with the Referer variants usually works. If it fails the same way, say so.
     try { await simpleDownload(job, dir); } catch (e2) { throw e2.code === 'network' && e.code === 'unavailable' ? e : e2; }
@@ -1633,7 +1674,7 @@ async function startJob(job) {
       if (e.code === 'network' && !job.netSince) job.netSince = Date.now();
       const delay = e.code === 'network' ? NET_DELAYS[Math.min(job.attempts, NET_DELAYS.length) - 1] : RETRY_DELAYS[job.attempts - 1];
       const of = e.code === 'network' ? '' : ` of ${RETRY_DELAYS.length}`;
-      Object.assign(job, { status: 'queued', stage: 'retry', percent: 0, speed: 0, eta: 0, proc: null, file: '', notBefore: Date.now() + delay, extra: `retry ${job.attempts}${of} in ${delay / 1000}s (${e.message.slice(0, 80)})` });
+      Object.assign(job, { status: 'queued', stage: 'retry', percent: job.option.kind === 'file' ? job.percent : 0, speed: 0, eta: 0, proc: null, file: '', notBefore: Date.now() + delay, extra: `retry ${job.attempts}${of} in ${delay / 1000}s (${e.message.slice(0, 80)})` });
       setTimeout(pump, delay + 100);
       saveQueue();
       return;
@@ -1771,7 +1812,8 @@ function safeFolder1(name) {
 }
 
 function createJob(url, title, option, extra = {}) {
-  const id = crypto.randomBytes(6).toString('hex');
+  // A job restored after a restart keeps its id, so an open download window goes on following it.
+  const id = /^[a-f0-9]{12}$/.test(String(extra.id)) && !jobs.has(extra.id) ? extra.id : crypto.randomBytes(6).toString('hex');
   const folder = safeFolder(extra.folder);
   // The base is fixed when the job is made, so switching projects later never moves a running download.
   const base = typeof extra.base === 'string' && path.isAbsolute(extra.base) ? extra.base : baseDir();
@@ -2157,7 +2199,8 @@ async function route(req, res) {
   // One job by id, so the browser extension can watch a download it handed over and step in if it fails.
   if (req.method === 'GET' && /^\/jobs\/[a-f0-9]{6,32}$/.test(pathname)) {
     const job = jobs.get(pathname.slice(6));
-    return job ? send(res, 200, publicJob(job, wantsPaths(req))) : send(res, 404, { error: 'not found' });
+    if (!job) return send(res, 404, { error: 'not found' });
+    return send(res, 200, wantsPaths(req) ? await detailedJob(job) : publicJob(job, false));
   }
 
   if (req.method === 'GET' && pathname === '/unfinished') return send(res, 200, { items: publicUnfinished(), keepDays: KEEP_DAYS, partials: PARTIALS });

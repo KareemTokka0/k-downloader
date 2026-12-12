@@ -15,7 +15,10 @@ const T = {
     pickFolder: 'Choose a folder to save in.',
     dupText: 'A file with this name is already in this folder.', dupRename: 'Rename the new one', dupOver: 'Overwrite it', dupOpen: 'Open the existing one', willOverwrite: 'The existing file will be replaced.',
     starting: 'Starting...', asking: 'Waiting for your answer', queued: 'In the queue', running: 'Downloading', paused: 'Paused',
-    done: 'Done', cancelled: 'Cancelled', error: 'Stopped', gone: 'This download is no longer in the list.', offline: 'K Downloader\'s helper is not answering. It restarts by itself.',
+    done: 'Done', cancelled: 'Cancelled', error: 'Stopped', gone: 'This download was removed from the list.', offline: 'Reconnecting to the download…',
+    receiving: 'Receiving data', connecting: 'Connecting…', processing: 'Finishing the file…', stalled: 'Waiting for network', retryIn: (n) => `Retrying in ${n} s`, netRetry: (n) => `Waiting for network · retrying in ${n} s`,
+    resumable: 'Resume capability', yes: 'Yes', no: 'No', conns: 'Connections', colN: '#', colDone: 'Downloaded', colInfo: 'Info',
+    cReceiving: 'Receiving data…', cWaiting: 'Waiting for data…', cPaused: 'Paused', cStopped: 'Not connected', graph: (m) => `Speed, last minute · peak ${m}/s`,
     moveTo: (d, f) => `Save on ${d} (${f} free)`, of: (a, b) => `${a} of ${b}`,
     confirmCancel: 'Cancel this download? The part already downloaded is deleted.', savedIn: (p) => `Saved in ${p}`, savingIn: (p) => `Saving in ${p}`,
     ckTitle: 'Check the file (SHA-256 / MD5)', ckAuto: 'Auto', ckPlace: 'SHA-256 or MD5 from the site (optional)',
@@ -45,7 +48,10 @@ const T = {
     pickFolder: 'اختار فولدر تحفظ فيه.',
     dupText: 'فيه ملف بنفس الاسم في الفولدر ده.', dupRename: 'سمّي الجديد اسم تاني', dupOver: 'استبدل القديم', dupOpen: 'افتح الموجود', willOverwrite: 'الملف القديم هيتبدّل.',
     starting: 'بيبدأ...', asking: 'مستني ردّك', queued: 'في الطابور', running: 'بيحمّل', paused: 'متوقف مؤقتًا',
-    done: 'خلص', cancelled: 'اتلغى', error: 'وقف', gone: 'التحميل ده مش موجود في القايمة.', offline: 'مساعد K Downloader مش بيرد. هيشتغل تاني لوحده.',
+    done: 'خلص', cancelled: 'اتلغى', error: 'وقف', gone: 'التحميل ده اتشال من القايمة.', offline: 'بيرجع يتصل بالتحميل…',
+    receiving: 'بيستقبل البيانات', connecting: 'بيتصل…', processing: 'بيجهّز الملف…', stalled: 'مستني الشبكة', retryIn: (n) => `هيجرّب تاني بعد ${n} ث`, netRetry: (n) => `مستني الشبكة · هيجرّب تاني بعد ${n} ث`,
+    resumable: 'ينفع يكمّل بعد التوقف', yes: 'أيوه', no: 'لأ', conns: 'الاتصالات', colN: '#', colDone: 'اتنزّل', colInfo: 'الحالة',
+    cReceiving: 'بيستقبل البيانات…', cWaiting: 'مستني بيانات…', cPaused: 'متوقف', cStopped: 'مش متصل', graph: (m) => `السرعة في آخر دقيقة · أعلى سرعة ${m}/ث`,
     moveTo: (d, f) => `احفظ على ${d} (${f} فاضي)`, of: (a, b) => `${a} من ${b}`,
     confirmCancel: 'تلغي التحميل ده؟ الجزء اللي اتنزّل هيتمسح.', savedIn: (p) => `اتحفظ في ${p}`, savingIn: (p) => `بيتحفظ في ${p}`,
     ckTitle: 'اتأكد من الملف (SHA-256 / MD5)', ckAuto: 'تلقائي', ckPlace: 'كود SHA-256 أو MD5 من الموقع (اختياري)',
@@ -65,7 +71,6 @@ const T = {
 };
 
 const $ = (id) => document.getElementById(id);
-const id = new URLSearchParams(location.search).get('id') || '';
 const MIN_FREE = 512 * 1024 ** 2;
 let L = 'en';
 let ctx = null; // from kdw.init
@@ -79,7 +84,10 @@ let target = ''; // the folder chosen in the progress window for Try again / Res
 let diskAt = 0;
 const t = (k, ...a) => { const v = T[L][k]; return typeof v === 'function' ? v(...a) : v || k; };
 
-const bytes = (b) => {
+// In Arabic a size keeps its own left-to-right order ("24 MB", not "MB 24").
+const ltr = (s) => (L === 'ar' ? `\u2066${s}\u2069` : s);
+const bytes = (b) => ltr(plainBytes(b));
+const plainBytes = (b) => {
   if (!b) return '0 MB';
   if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(b < 10 * 1024 ** 3 ? 2 : 1)} GB`;
   return `${(b / 1024 ** 2).toFixed(b < 10 * 1024 ** 2 ? 1 : 0)} MB`;
@@ -252,27 +260,96 @@ async function checkDup() {
 
 function stateText(j) {
   if (!j) return t('starting');
-  if (j.status === 'queued') return j.stage === 'asking' ? t('asking') : t('queued');
+  if (j.status === 'queued') {
+    if (j.stage === 'asking') return t('asking');
+    if (j.stage === 'retry') return j.waitingNetwork ? t('netRetry', j.retryIn) : t('retryIn', j.retryIn);
+    return t('queued');
+  }
+  if (j.status === 'running') {
+    if (j.stage === 'prepare') return t('connecting');
+    if (j.stage !== 'download') return t('processing');
+    // No bytes for a few seconds: the line is down or the site stopped answering.
+    if (j.speed > 0) { lastBytes = Date.now(); return t('receiving'); }
+    if (!lastBytes) lastBytes = Date.now();
+    return Date.now() - lastBytes > 5000 ? t('stalled') : t('connecting');
+  }
   return t(j.status) || j.status;
+}
+
+// The speed of the last minute, one point a second.
+let lastBytes = 0;
+const SAMPLES = 60;
+let speeds = [];
+function drawGraph(j) {
+  const on = j && ['running', 'queued', 'paused'].includes(j.status) && speeds.length > 1;
+  $('graph-box').hidden = !on;
+  if (!on) return;
+  const max = Math.max(...speeds, 1);
+  const x = (i) => (300 - (speeds.length - 1 - i) * (300 / (SAMPLES - 1))).toFixed(1);
+  const pts = speeds.map((v, i) => `${x(i)},${(58 - (v / max) * 52).toFixed(1)}`).join(' ');
+  $('graph-line').setAttribute('points', pts);
+  $('graph-area').setAttribute('points', `${x(0)},60 ${pts} 300,60`);
+  $('graph-cap').textContent = t('graph', bytes(Math.max(...speeds)));
+}
+
+// The pieces of the file: what is on the disk, and one row for each connection writing to it.
+let segKey = '';
+function drawSegments(j) {
+  const s = j && j.segments;
+  const total = (s && s.total) || 0;
+  const on = Boolean(s && total && j.status !== 'done' && (s.ranges.length || s.rows.length));
+  $('segs').hidden = !on;
+  $('conns').hidden = !on;
+  if (!on) { segKey = ''; return; }
+  const key = JSON.stringify([L, j.status, s]);
+  if (key === segKey) return;
+  segKey = key;
+  const pct = (v) => (v / total) * 100;
+  $('segs-g').replaceChildren(...s.ranges.map(([a, b]) => svg('rect', { x: pct(a), y: 0, width: Math.max(0.15, pct(b) - pct(a)), height: 10, class: 'got' })),
+    ...s.rows.map((r) => svg('rect', { x: Math.max(0, pct(r.at) - 0.2), y: 0, width: 0.4, height: 10, class: r.active ? 'head on' : 'head' })));
+  const info = (r) => (j.status === 'paused' ? t('cPaused') : j.status !== 'running' ? t('cStopped') : r.active ? t('cReceiving') : t('cWaiting'));
+  const live = j.status === 'running' ? s.rows.filter((r) => r.active).length : 0;
+  $('conns-cap').textContent = `${t('conns')}: ${live}`;
+  $('conns-body').replaceChildren(...s.rows.map((r, i) => el('tr', { class: r.active ? 'on' : '' }, el('td', {}, i + 1), el('td', {}, bytes(r.bytes)), el('td', {}, info(r)))));
+}
+function svg(tag, attrs) { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; }
+
+// No news of the download: nothing on the window may look live. The size and how far it got stay, marked as old.
+function renderLost(j) {
+  $('progress').classList.add('stale');
+  $('state').textContent = j ? t(j.status) : t('starting');
+  $('speed').textContent = '—';
+  $('eta').textContent = '—';
+  $('graph-box').hidden = true; $('conns').hidden = true; $('segs').hidden = true; segKey = '';
+  speeds = []; lastBytes = 0;
+  for (const k of ['error', 'expired', 'pdrives', 'pnote', 'change']) $(k).hidden = true;
+  document.title = j ? t(j.status) : 'K Downloader';
+  $('buttons').replaceChildren(button(t('close'), () => window.kdw.close()));
 }
 
 function renderProgress() {
   const j = job;
   if (!j || j.status === 'gone' || j.status === 'offline') {
-    $('state').textContent = j ? t(j.status) : t('starting');
-    $('buttons').replaceChildren(button(t('close'), () => window.kdw.close()));
+    renderLost(j);
     return;
   }
   $('title').textContent = j.title || '';
+  $('progress').classList.remove('stale');
   const total = j.total || j.size || 0;
-  const pct = j.status === 'done' ? 100 : Math.max(0, Math.min(100, j.percent || 0));
+  // The exact bytes on the disk when they are known, else the percentage.
+  const exact = j.done && total && j.status !== 'done' ? j.done : 0;
+  const pct = j.status === 'done' ? 100 : Math.max(0, Math.min(100, exact ? (exact / total) * 100 : j.percent || 0));
   $('meta').textContent = total ? t('size', bytes(total)) : '';
   $('fill').style.width = `${pct}%`;
   $('fill').classList.toggle('paused', j.status === 'paused');
   $('state').textContent = `${stateText(j)}${j.status === 'running' ? ` · ${Math.floor(pct)}%` : ''}`;
-  $('done').textContent = total ? t('of', bytes(total * pct / 100), bytes(total)) : `${Math.floor(pct)}%`;
-  $('speed').textContent = j.status === 'running' && j.speed ? `${bytes(j.speed)}/s` : '—';
-  $('eta').textContent = j.status === 'running' ? time(j.eta) : '—';
+  $('done').textContent = total ? t('of', bytes(exact || total * pct / 100), bytes(total)) : `${Math.floor(pct)}%`;
+  $('speed').textContent = j.status === 'running' && j.speed ? ltr(`${plainBytes(j.speed)}/s`) : '—';
+  $('eta').textContent = j.status === 'running' && j.speed ? time(j.eta) : '—';
+  $('resumable').textContent = j.kind !== 'file' || j.resumable == null ? '—' : t(j.resumable ? 'yes' : 'no');
+  $('resumable').className = j.resumable === false ? 'warn' : '';
+  drawGraph(j);
+  drawSegments(j);
   const stopped = j.kind === 'file' && (j.status === 'error' || j.status === 'paused');
   if (!stopped) target = '';
   const dir = target || j.out || '';
@@ -350,7 +427,7 @@ async function refreshLink() {
   if (!/^https?:\/\/\S+$/i.test(url)) { note.className = 'note small-note err'; note.textContent = t('urlBad'); return; }
   note.className = 'note small-note muted'; note.textContent = t('refreshing');
   $('new-url-go').disabled = true;
-  const r = await window.kdw.refreshUrl(id, url);
+  const r = await window.kdw.refreshUrl(url);
   $('new-url-go').disabled = false;
   if (r && r.status === 200) { note.hidden = true; $('new-url').value = ''; await poll(); return; }
   note.className = 'note small-note err';
@@ -368,13 +445,28 @@ async function go() {
 }
 
 async function act(action, body) {
-  await window.kdw.act(id, action, body);
+  await window.kdw.act(action, body);
   await poll();
 }
 
+// One question at a time: a slow answer never lands on top of a newer one.
+let polling = false;
+let goneSince = 0;
 async function poll() {
-  job = await window.kdw.job(id);
-  renderProgress();
+  if (polling) return;
+  polling = true;
+  try {
+    const j = await window.kdw.job().catch(() => ({ status: 'offline' })) || { status: 'offline' };
+    const lost = j.status === 'gone' || j.status === 'offline';
+    // A finished (or cancelled) download stays as it was when the list no longer has it.
+    if (lost && job && ['done', 'cancelled'].includes(job.status)) return;
+    // Right after the helper restarts its list is still filling: "removed" is said only when it stays away.
+    if (j.status === 'gone') { goneSince = goneSince || Date.now(); if (Date.now() - goneSince < 8000) j.status = 'offline'; } else if (!lost) goneSince = 0;
+    if (j.status === 'running') speeds = [...speeds, j.stage === 'download' ? j.speed || 0 : 0].slice(-SAMPLES);
+    else if (j.status === 'queued' && speeds.length) speeds = [...speeds, 0].slice(-SAMPLES);
+    job = j;
+    renderProgress();
+  } finally { polling = false; }
 }
 
 function render() {

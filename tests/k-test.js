@@ -67,6 +67,7 @@ function serveRange(req, res, total, key, delay, step) {
   return undefined;
 }
 const downFrom = {};
+const cut = { on: false, sent: 0 };
 const files = http.createServer((req, res) => {
   const u = req.url.split('?')[0];
   let m = /^\/f\/([\w.-]+)$/.exec(u);
@@ -88,6 +89,23 @@ const files = http.createServer((req, res) => {
     if (!downFrom[m[2]]) downFrom[m[2]] = Date.now();
     if (Date.now() - downFrom[m[2]] < Number(m[1]) * 1000) { req.socket.destroy(); return undefined; }
     return serveRange(req, res, 1024 * 1024, `down/${m[2]}`, 0, 64 * 1024);
+  }
+  // L2: a file whose connections all die in the middle (cut.on), then come back. Counts the bytes it sent.
+  m = /^\/cut\/([\w.-]+)$/.exec(u);
+  if (m) {
+    if (cut.on) { req.socket.destroy(); return undefined; }
+    const size = 12 * 1024 * 1024;
+    const r = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+    let at = r ? Number(r[1]) : 0; const end = r && r[2] ? Number(r[2]) : size - 1;
+    res.writeHead(r ? 206 : 200, { 'Content-Length': end - at + 1, 'Accept-Ranges': 'bytes', ...(r ? { 'Content-Range': `bytes ${at}-${end}/${size}` } : {}) });
+    if (req.method === 'HEAD') return res.end();
+    const timer = setInterval(() => {
+      if (cut.on) { clearInterval(timer); req.socket.destroy(); return; }
+      if (res.destroyed) { clearInterval(timer); return; }
+      const n = Math.min(8192, end - at + 1); at += n; cut.sent += n; res.write(Buffer.alloc(n, 3));
+      if (at > end) { clearInterval(timer); res.end(); }
+    }, 50);
+    return undefined;
   }
   if (u === '/site/r') { res.writeHead(302, { Location: '/site/index.html' }); return res.end(); }
   if (SITE_PAGES[u]) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(SITE_PAGES[u]); }
@@ -293,6 +311,22 @@ const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinu
     assert(q.gaming.on && q.gaming.limit === 50 && !q.gaming.pause && q.gamingActive === false, 'gaming ' + JSON.stringify(q.gaming));
     assert(q.scanAfter === false && q.extract.cats.archives === true && q.extract.deleteAfter === true, 'scan/extract ' + JSON.stringify(q));
     return 'kept';
+  });
+
+  await t('L2 the line drops in the middle: the parts stay and only the rest is downloaded', async () => {
+    const j = await add(`http://127.0.0.2:${FPORT}/cut/cut.bin`, 'cut.bin');
+    assert(await until(async () => (await job(j.id)).percent >= 40, 30000), 'never reached 40%');
+    cut.on = true;
+    const w = await until(async () => { const x = await job(j.id); return x.status === 'queued' && x.stage === 'retry' && x; }, 90000);
+    assert(w, 'no retry: ' + JSON.stringify(await job(j.id)));
+    assert(w.waitingNetwork === true && w.percent >= 35, `retry shows ${w.percent}%, network ${w.waitingNetwork}`);
+    cut.on = false;
+    const x = await until(async () => { const y = await job(j.id); if (y.status === 'queued') await req('POST', '/queue/wake', {}, auth); return y.status === 'done' && y; }, 60000);
+    assert(x, 'not finished');
+    const b = fs.readFileSync(x.file);
+    assert(b.length === 12 * 1024 * 1024 && b.every((v) => v === 3), 'wrong bytes');
+    assert(cut.sent < 15 * 1024 * 1024, `downloaded again: ${(cut.sent / 1048576).toFixed(1)} MB sent for a 12 MB file`);
+    return `stopped at ${w.percent}%; ${(cut.sent / 1048576).toFixed(1)} MB sent for a 12 MB file`;
   });
 
   await t('L2 network down for longer than the old 3 retries: the download waits it out and finishes; wake skips the wait', async () => {

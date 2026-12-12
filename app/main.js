@@ -326,6 +326,7 @@ function showWindow(page) {
 function createTray() {
   tray = new Tray(nativeImage.createFromPath(ICON));
   tray.setToolTip('K Downloader by Kareem Waheed');
+  trayPanel.attach(tray); // hover: how many and how fast; click: the active downloads
   const menu = () => Menu.buildFromTemplate([
     { label: 'Open K Downloader', click: () => showWindow() },
     { label: 'Downloads manager', click: () => manager.show() },
@@ -340,7 +341,6 @@ function createTray() {
   ]);
   createTrayMenu = () => tray.setContextMenu(menu());
   createTrayMenu();
-  tray.on('click', () => showWindow());
   tray.on('right-click', createTrayMenu);
 }
 let createTrayMenu = () => {};
@@ -348,7 +348,7 @@ let createTrayMenu = () => {};
 /* ---------- download window for browser downloads ---------- */
 
 // Asks where to save (with every drive's free space), then shows that download's progress: app/dlwindow.js.
-const downloadWindows = require('./dlwindow.js')({ api, getSettings: () => settings, saveSettings, icon: ICON });
+const downloadWindows = require('./dlwindow.js')({ api, getSettings: () => settings, saveSettings, icon: ICON, log: (t) => logLine(t) });
 const askSave = (p) => downloadWindows.ask(p);
 // The downloads manager (every download, the queue, category folders, the scheduler): app/manager.js.
 const manager = require('./manager.js')({ api, getSettings: () => settings, saveSettings, icon: ICON, showDownload: (id) => downloadWindows.show(id), log: (t) => logLine(t) });
@@ -375,6 +375,8 @@ const clipWatch = require('./clipwatch.js').createClipWatch({
     if (r.status !== 200) notify('K Downloader', (r.data && r.data.error) || `Could not start ${item.name || item.url}`);
   },
 });
+// The active downloads above the clock: app/traypanel.js.
+const trayPanel = require('./traypanel.js').createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon: ICON, getLang: uiLang, showDownload: (id) => downloadWindows.show(id), showApp: () => showWindow(), showManager: () => manager.show() });
 ipcMain.handle('kdc:init', (e) => clipWatch.init(e.sender));
 ipcMain.handle('kdc:answer', (e, yes) => clipWatch.answer(e.sender, yes));
 

@@ -71,13 +71,32 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
 
   const entryOf = (e) => [...wins.values()].find((x) => !x.win.isDestroyed() && x.win.webContents === e.sender);
 
+  // 3.16.0: "Next time start right away, without this window" for a site or a file type, chosen in this window.
+  const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
+  const extOf = (n) => ((String(n || '').match(/\.([a-z0-9]{1,8})$/i) || [])[1] || '').toLowerCase();
+  const rules = () => (Array.isArray(getSettings().silentRules) ? getSettings().silentRules : []);
+  const silentFor = (p) => rules().find((r) => (r.type === 'host' && r.value === hostOf(p.url)) || (r.type === 'ext' && r.value === extOf(p.name)));
+  function remember(r) {
+    if (!r || !['host', 'ext'].includes(r.type) || typeof r.value !== 'string' || !/^[a-z0-9.-]{1,200}$/.test(r.value)) return;
+    if (rules().some((x) => x.type === r.type && x.value === r.value)) return;
+    saveSettings({ silentRules: [...rules(), { type: r.type, value: r.value }].slice(-50) });
+    if (log) log(`download window: start without the window for ${r.type} ${r.value}`);
+  }
+  // A free name in the folder, like Save-as would offer: "name (2).ext".
+  function freeIn(dir, name) {
+    if (!fs.existsSync(path.join(dir, name))) return name;
+    const ext = path.extname(name); const base = path.basename(name, ext);
+    for (let i = 2; i < 1000; i++) { const n = `${base} (${i})${ext}`; if (!fs.existsSync(path.join(dir, n))) return n; }
+    return name;
+  }
+
   ipcMain.handle('kdw:init', async (e) => {
     const x = entryOf(e);
     if (!x) return null;
     const s = getSettings();
     const disk = await api('GET', '/disk');
     return {
-      params: x.params, asking: Boolean(x.answer), lang: lang(), out: s.out,
+      params: x.params, asking: Boolean(x.answer), lang: lang(), out: s.out, host: hostOf(x.params.url), ext: extOf(x.params.name),
       recent: Array.isArray(s.recentDirs) ? s.recentDirs.filter((d) => typeof d === 'string') : [],
       drives: (disk.data && disk.data.drives) || x.params.drives || [],
     };
@@ -87,6 +106,8 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
     if (!x || !x.answer) return false;
     const a = x.answer; x.answer = null;
     const result = r && typeof r === 'object' ? r : { cancel: true };
+    if (!result.cancel && result.remember) remember(result.remember);
+    delete result.remember;
     if (!result.cancel && typeof result.dir === 'string' && path.isAbsolute(result.dir)) {
       const s = getSettings();
       const recent = [result.dir, ...(Array.isArray(s.recentDirs) ? s.recentDirs : []).filter((d) => d.toLowerCase() !== result.dir.toLowerCase())].slice(0, 6);
@@ -94,7 +115,8 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
     }
     x.win.setAlwaysOnTop(false);
     a(result);
-    if (result.cancel || result.later) setTimeout(() => { if (!x.win.isDestroyed()) x.win.close(); }, 50);
+    // Started "without the window": it goes on in the list; the "Download complete" box says when it is done.
+    if (result.cancel || result.later || (r && r.remember)) setTimeout(() => { if (!x.win.isDestroyed()) x.win.close(); }, 50);
     return true;
   });
   ipcMain.handle('kdw:browse', async (e, dir) => {
@@ -134,6 +156,19 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
     return r.data;
   });
   ipcMain.handle('kdw:disk', async () => { const r = await api('GET', '/disk'); return (r.data && r.data.drives) || []; });
+  // 3.16.0: which drive suits this download best (an SSD with room before a hard disk), for the note in the window.
+  ipcMain.handle('kdw:advice', async (e, size, dir) => {
+    if (!entryOf(e)) return null;
+    const q = `size=${Math.max(0, Math.floor(Number(size) || 0))}&dir=${encodeURIComponent(typeof dir === 'string' ? dir.slice(0, 1000) : '')}`;
+    const r = await api('GET', `/disk/advice?${q}`);
+    return r.status === 200 ? r.data : null;
+  });
+  // 3.16.0: another address of the same file (a mirror); the helper checks its size first (409 { error: 'size' }).
+  ipcMain.handle('kdw:mirror', async (e, url) => {
+    const x = entryOf(e);
+    if (!x || typeof url !== 'string' || url.length > 8192 || !/^https?:\/\/\S+$/i.test(url.trim())) return { status: 400, data: { error: 'bad url' } };
+    return api('POST', `/jobs/${x.id}/mirrors`, { url: url.trim() });
+  });
   ipcMain.handle('kdw:act', async (e, action, body) => {
     const x = entryOf(e);
     if (!x || !['pause', 'resume', 'cancel', 'move', 'reveal'].includes(action)) return { status: 400 };
@@ -158,8 +193,18 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
     // The helper's Save-as question: resolves with { dir, name } / { later } / { cancel }.
     ask: (p) => new Promise((resolve) => {
       if (!p || !/^[a-f0-9]{12}$/.test(String(p.id))) { resolve({}); return; }
+      // A site or file type chosen to start without the window: the usual folder, a free name, no window.
+      const rule = p.kind === 'file' && typeof p.dir === 'string' && path.isAbsolute(p.dir) && p.name ? silentFor(p) : null;
+      if (rule) {
+        let name = p.name;
+        try { fs.mkdirSync(p.dir, { recursive: true }); name = freeIn(p.dir, p.name); } catch { /* the helper says if the folder is wrong */ }
+        if (log) log(`download window: ${rule.type} ${rule.value} starts without the window`);
+        resolve({ dir: p.dir, name });
+        return;
+      }
       open(p.id, p, resolve);
     }),
+    isOpen: (id) => { const x = wins.get(id); return Boolean(x && !x.win.isDestroyed() && x.win.isVisible()); },
     // Brings a download's window up (a second press on the same link, or "Window" in the Downloads list).
     show: (id) => { if (/^[a-f0-9]{12}$/.test(String(id))) open(id, null, null); return true; },
   };

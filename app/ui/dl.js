@@ -36,6 +36,12 @@ const T = {
     urlBad: 'This is not a web link (it starts with http:// or https://).',
     sizeDiffers: (a, b) => `This link is a different file: its size is ${a}, this download is ${b}. Copy the link of the same file.`,
     refreshFailed: (e) => `The link could not be used: ${e}`,
+    silentNext: 'Next time start right away, without this window:', silentHost: (h) => `files from ${h}`, silentExt: (x) => `every .${x} file`,
+    adviceHdd: (d, b) => `${d} is a hard disk: a big file starts and writes slower there. ${b} is an SSD with room.`, adviceHddOnly: (d) => `${d} is a hard disk: a big file starts and writes slower there.`,
+    adviceSpace: (d, b) => `${d} does not have room for this file; ${b} does.`, adviceUse: (b) => `Save on ${b}`, ssd: 'SSD', hdd: 'HDD',
+    mirrorBtn: 'Add mirror…', mirrorText: 'Another address of the same file (a mirror, from another server of the site): parts are then taken from both, and the download goes on if one stops. Its size is checked first.',
+    mirrorPlace: 'Paste the other address here', mirrorAdd: 'Add', mirrorBad: 'This is not a web link (it starts with http:// or https://).', mirrorChecking: 'Checking the size…',
+    mirrorOk: (n) => `Added. This download now uses ${n} addresses.`, mirrorSize: (a, b) => `That address is another file (${a}; this one is ${b}). It was not added.`, mirrorFail: (e) => `Not added: ${e}`, mirrorsN: (n) => `${n} addresses`,
   },
   ar: {
     other: 'English', fileName: 'اسم الملف', saveIn: 'يتحفظ في', browse: 'غيّر الفولدر...', tooSmall: 'مش كفاية', chosen: (p) => `هيتحفظ في ${p}`, recent: 'فولدرات استخدمتها', drives: 'الأقراص',
@@ -71,6 +77,12 @@ const T = {
     urlBad: 'ده مش رابط (لازم يبدأ بـ http:// أو https://).',
     sizeDiffers: (a, b) => `الرابط ده لملف تاني: حجمه ${a} والتحميل ده ${b}. انسخ رابط نفس الملف.`,
     refreshFailed: (e) => `الرابط ما نفعش: ${e}`,
+    silentNext: 'المرة الجاية ابدأ على طول من غير الشباك ده:', silentHost: (h) => `الملفات من ${h}`, silentExt: (x) => `كل ملف .${x}`,
+    adviceHdd: (d, b) => `${d} هارد عادي (HDD): الملف الكبير بيبدأ ويتكتب أبطأ عليه. ${b} SSD وفيه مكان.`, adviceHddOnly: (d) => `${d} هارد عادي (HDD): الملف الكبير بيبدأ ويتكتب أبطأ عليه.`,
+    adviceSpace: (d, b) => `${d} مفيهوش مكان للملف ده، و${b} فيه.`, adviceUse: (b) => `احفظ على ${b}`, ssd: 'SSD', hdd: 'HDD',
+    mirrorBtn: 'ضيف مرآة…', mirrorText: 'عنوان تاني لنفس الملف (مرآة، من سيرفر تاني للموقع): الأجزاء بتتاخد من الاتنين، والتحميل بيكمّل لو واحد وقف. الحجم بيتشيك الأول.',
+    mirrorPlace: 'الصق العنوان التاني هنا', mirrorAdd: 'ضيف', mirrorBad: 'ده مش رابط موقع (بيبدأ بـ http:// أو https://).', mirrorChecking: 'بيشيك الحجم…',
+    mirrorOk: (n) => `اتضاف. التحميل ده بيستخدم ${n} عناوين دلوقتي.`, mirrorSize: (a, b) => `العنوان ده لملف تاني (${a}، والملف ده ${b}). ما اتضافش.`, mirrorFail: (e) => `ما اتضافش: ${e}`, mirrorsN: (n) => `${n} عناوين`,
   },
 };
 
@@ -87,6 +99,7 @@ let dupFor = '';
 let target = ''; // the folder chosen in the progress window for Try again / Resume (empty = where it was)
 let diskAt = 0;
 let linkOpen = false; // "Refresh link…" was clicked: the box for a new link stays open
+let mirrorOpen = false; // "Add mirror…" was clicked
 const t = (k, ...a) => { const v = T[L][k]; return typeof v === 'function' ? v(...a) : v || k; };
 
 // In Arabic a size keeps its own left-to-right order ("24 MB", not "MB 24").
@@ -127,6 +140,7 @@ function applyLang() {
   for (const n of document.querySelectorAll('[data-t]')) n.textContent = t(n.dataset.t);
   $('ck-value').placeholder = t('ckPlace');
   $('new-url').placeholder = t('newUrlPlace');
+  $('mirror-url').placeholder = t('mirrorPlace');
   $('lang').textContent = t('other');
   render();
 }
@@ -139,7 +153,7 @@ function driveButtons(box, onPick, selected, required) {
     const small = Boolean(required && d.free < required);
     const meter = el('i'); meter.style.width = `${used}%`;
     return el('button', { class: `drive${selected === d.drive.toUpperCase() ? ' on' : ''}${small ? ' small' : ''}`, type: 'button', title: folderFor(d.drive), disabled: small, onclick: () => onPick(d) },
-      el('b', {}, d.drive, small ? el('em', {}, ` · ${t('tooSmall')}`) : null), el('small', {}, t('free', bytes(d.free))), el('span', { class: 'meter' }, meter));
+      el('b', {}, d.drive, d.kind === 'ssd' || d.kind === 'hdd' ? el('span', { class: `kind ${d.kind}` }, t(d.kind)) : null, small ? el('em', {}, ` · ${t('tooSmall')}`) : null), el('small', {}, t('free', bytes(d.free))), el('span', { class: 'meter' }, meter));
   }));
 }
 
@@ -186,6 +200,39 @@ function renderAsk() {
   ].filter(Boolean));
   updateQueueButton();
   if (file) drawChecksum();
+  drawSilent();
+  askAdvice();
+}
+
+// 3.16.0: the drive that suits this download best (an SSD with room before a hard disk), asked once per folder.
+let adviceFor = '';
+let adviceBest = '';
+const dname = (x) => (typeof x === 'string' ? x : (x && x.drive) || '');
+async function askAdvice() {
+  const folder = $('folder').value.trim();
+  if (!validDir(folder) || folder === adviceFor) return;
+  adviceFor = folder;
+  const a = await window.kdw.advice(ctx.params.size || 0, folder);
+  if (folder !== adviceFor) return;
+  const box = $('advice');
+  const target = dname(a && a.target); const best = dname(a && a.best);
+  adviceBest = best && best.toUpperCase() !== target.toUpperCase() ? best : '';
+  if (!a || !a.warn) { box.hidden = true; return; }
+  $('advice-text').textContent = a.warn === 'space' ? t('adviceSpace', target, best) : adviceBest ? t('adviceHdd', target, adviceBest) : t('adviceHddOnly', target);
+  $('advice-use').hidden = !adviceBest;
+  $('advice-use').textContent = adviceBest ? t('adviceUse', adviceBest) : '';
+  box.className = `note advice ${a.warn === 'space' ? 'err' : 'warn'}`;
+  box.hidden = false;
+}
+// 3.16.0: "Next time start right away, without this window" for this site or this file type.
+function drawSilent() {
+  const file = ctx.params.kind === 'file';
+  const opts = [ctx.host ? ['host', ctx.host, t('silentHost', ctx.host)] : null, ctx.ext ? ['ext', ctx.ext, t('silentExt', ctx.ext)] : null].filter(Boolean);
+  $('silent-row').hidden = !file || !opts.length;
+  const sel = $('silent-kind');
+  const keep = sel.value;
+  sel.replaceChildren(...opts.map(([type, value, label]) => el('option', { value: `${type}:${value}` }, label)));
+  if (keep && opts.some(([type, value]) => `${type}:${value}` === keep)) sel.value = keep;
 }
 
 // K4: an optional SHA-256 / MD5 code from the site. Empty = no check. The type is guessed from the length
@@ -237,13 +284,17 @@ async function answer(later) {
     else if (queuePick !== '+new') r.queue = queuePick;
   }
   if (overwrite) r.overwrite = true;
+  if (ctx.params.kind === 'file' && $('silent').checked && !$('silent-row').hidden) {
+    const [type, ...rest] = $('silent-kind').value.split(':');
+    if (type && rest.length) r.remember = { type, value: rest.join(':') };
+  }
   if (ctx.params.kind === 'file') {
     const s = checksumState();
     if (!s.ok) return;
     if (s.sum) r.checksum = s.sum;
   }
   await window.kdw.answer(r);
-  if (later) return;
+  if (later || r.remember) return;
   mode = 'progress';
   show();
 }
@@ -376,6 +427,9 @@ function renderProgress() {
   if (!linkBox && !$('expired').hidden) { $('new-url-note').hidden = true; $('new-url').value = ''; }
   $('expired').hidden = !linkBox;
   $('expired-text').textContent = t(expired ? 'expiredText' : 'refreshText');
+  if (['done', 'cancelled', 'error'].includes(j.status) || j.kind !== 'file') mirrorOpen = false;
+  if (!mirrorOpen && !$('mirror').hidden) { $('mirror-note').hidden = true; $('mirror-url').value = ''; }
+  $('mirror').hidden = !mirrorOpen;
   drawChecks(j);
   if (stopped) {
     if (!drives.length && j.drives) drives = j.drives;
@@ -395,6 +449,12 @@ function renderProgress() {
   // Like IDM: a new link for the same file at any time, not only when the old one expired.
   if (file && ['running', 'queued', 'paused', 'error'].includes(j.status) && !(j.status === 'error' && j.expired)) {
     b.push(button(t('refreshLinkBtn'), () => { linkOpen = !linkOpen; renderProgress(); if (linkOpen) $('new-url').focus(); }, linkOpen ? 'btn on' : 'btn'));
+  }
+  // 3.16.0: another address of the same file.
+  if (file && ['running', 'queued', 'paused'].includes(j.status)) {
+    const n = Array.isArray(j.mirrors) ? j.mirrors.length : 0;
+    const mb = button(n ? `${t('mirrorBtn')} (${t('mirrorsN', n + 1)})` : t('mirrorBtn'), () => { mirrorOpen = !mirrorOpen; renderProgress(); if (mirrorOpen) $('mirror-url').focus(); }, mirrorOpen ? 'btn on' : 'btn');
+    b.push(mb);
   }
   if (j.status === 'running' || j.status === 'queued') {
     b.push(button(t('cancel'), () => { if (confirm(t('confirmCancel'))) act('cancel'); }));
@@ -448,6 +508,22 @@ async function refreshLink() {
   const d = (r && r.data) || {};
   if (r && r.status === 409) note.textContent = t('sizeDiffers', d.size ? bytes(d.size) : '?', bytes((job && (job.total || job.size)) || 0));
   else note.textContent = r && r.status === 0 ? t('offline') : t('refreshFailed', d.error || (r && r.status) || '?');
+}
+
+async function addMirror() {
+  const url = $('mirror-url').value.trim();
+  const note = $('mirror-note');
+  note.hidden = false;
+  if (!/^https?:\/\/\S+$/i.test(url)) { note.className = 'note small-note err'; note.textContent = t('mirrorBad'); return; }
+  note.className = 'note small-note muted'; note.textContent = t('mirrorChecking');
+  $('mirror-go').disabled = true;
+  const r = await window.kdw.mirror(url);
+  $('mirror-go').disabled = false;
+  const d = (r && r.data) || {};
+  if (r && r.status === 200) { note.className = 'note small-note ok'; note.textContent = t('mirrorOk', (Array.isArray(d.mirrors) ? d.mirrors.length : 1) + 1); $('mirror-url').value = ''; await poll(); return; }
+  note.className = 'note small-note err';
+  if (r && r.status === 409 && d.error === 'size') note.textContent = t('mirrorSize', d.size ? bytes(d.size) : '?', bytes((job && (job.total || job.size)) || 0));
+  else note.textContent = r && r.status === 0 ? t('offline') : t('mirrorFail', d.error || (r && r.status) || '?');
 }
 
 // Try again / Resume: in the newly chosen folder when one was picked here, else where it was.
@@ -538,6 +614,9 @@ function show() {
   $('ck-value').addEventListener('input', renderAsk);
   $('ck-algo').addEventListener('change', renderAsk);
   $('new-url-go').addEventListener('click', refreshLink);
+  $('mirror-go').addEventListener('click', addMirror);
+  $('mirror-url').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addMirror(); } });
+  $('advice-use').addEventListener('click', () => { if (adviceBest) { $('folder').value = folderFor(adviceBest); renderAsk(); } });
   $('new-url').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); refreshLink(); } });
   $('change').addEventListener('click', async () => { const d = await window.kdw.browse(target || (job && job.out) || ''); if (d) { target = d; renderProgress(); } });
   document.addEventListener('keydown', (e) => {

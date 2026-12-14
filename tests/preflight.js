@@ -23,7 +23,7 @@ const ok = (name, pass, detail = '') => { if (!pass) fails += 1; console.log(`${
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function syntax() {
-  const files = ['helper/server.js', 'helper/mcp.js', 'helper/images.js', 'helper/videos.js', 'helper/translate.js', 'helper/make-content.js', 'app/main.js', 'app/browser.js', 'app/scraper.js', 'app/updater.js', 'app/differential.js', 'app/dlwindow.js', 'app/dl-preload.js', 'app/ui/dl.js', 'app/clipwatch.js', 'app/manager.js', 'app/manager-preload.js', 'app/gaming.js', 'app/sounds.js', 'app/jobfind.js', 'app/traypanel.js', 'app/tray-preload.js', 'app/ui/tray.js', 'helper/segments.js', 'tests/window-test.js', 'tests/window-electron.js', 'tests/gaming-test.js', 'helper/pattern.js', 'helper/grabber.js', 'helper/extract.js', 'tests/grab-test.js', 'tests/k-test.js', 'app/ui/manager.js', 'tests/queue-test.js', 'app/clip-preload.js', 'app/ui/clip.js', 'tests/clip-test.js', 'tools/copy-out.js', 'app/own-processes.js', 'app/preload.js', 'app/ui/app.js', 'app/latest.js', 'app/extid.js', 'kareem-downloader.user.js', 'extension/background.js', 'extension/popup.js'];
+  const files = ['helper/server.js', 'helper/mcp.js', 'helper/images.js', 'helper/videos.js', 'helper/translate.js', 'helper/make-content.js', 'app/main.js', 'app/browser.js', 'app/scraper.js', 'app/updater.js', 'app/differential.js', 'app/dlwindow.js', 'app/dl-preload.js', 'app/ui/dl.js', 'app/clipwatch.js', 'app/manager.js', 'app/donebox.js', 'app/done-preload.js', 'app/dropbox.js', 'app/drop-preload.js', 'app/ui/done.js', 'app/ui/drop.js', 'app/ui/i18n.js', 'app/gaming.js', 'app/sounds.js', 'app/jobfind.js', 'app/traypanel.js', 'app/tray-preload.js', 'app/ui/tray.js', 'helper/segments.js', 'helper/ps.js', 'helper/logins.js', 'helper/archive.js', 'tests/helper316-test.js', 'tests/window-test.js', 'tests/window-electron.js', 'tests/gaming-test.js', 'helper/pattern.js', 'helper/grabber.js', 'helper/extract.js', 'tests/grab-test.js', 'tests/k-test.js', 'app/ui/downloads.js', 'tests/queue-test.js', 'app/clip-preload.js', 'app/ui/clip.js', 'tests/clip-test.js', 'tools/copy-out.js', 'app/own-processes.js', 'app/preload.js', 'app/ui/app.js', 'app/latest.js', 'app/extid.js', 'kareem-downloader.user.js', 'extension/background.js', 'extension/popup.js'];
   for (const f of files) {
     const p = path.join(ROOT, f);
     if (!fs.existsSync(p)) { ok(`syntax ${f}`, false, 'missing'); continue; }
@@ -34,7 +34,7 @@ function syntax() {
   try { JSON.parse(fs.readFileSync(path.join(ROOT, 'extension', 'manifest.json'), 'utf8')); ok('extension/manifest.json parses', true); } catch (e) { ok('extension/manifest.json parses', false, e.message); }
   // The app page's CSP is style-src 'self': a style="" attribute is silently ignored (the update-source box came
   // out white on white in 3.12/3.13). Styles belong in app.css.
-  const ui = ['index.html', 'app.js', 'dl.html', 'dl.js', 'clip.html', 'clip.js', 'manager.html', 'manager.js'].map((n) => fs.readFileSync(path.join(ROOT, 'app', 'ui', n), 'utf8')).join('\n');
+  const ui = ['index.html', 'app.js', 'i18n.js', 'downloads.js', 'dl.html', 'dl.js', 'clip.html', 'clip.js', 'done.html', 'done.js', 'drop.html', 'drop.js'].map((n) => fs.readFileSync(path.join(ROOT, 'app', 'ui', n), 'utf8')).join('\n');
   const inline = ui.match(/style="[^"]*"/g) || [];
   ok('app UI has no inline styles (CSP ignores them)', inline.length === 0, inline.slice(0, 3).join(' | '));
 }
@@ -60,6 +60,8 @@ async function units() {
 const SITE_PORT = 17658;
 const SITE = `http://127.0.0.2:${SITE_PORT}`;
 const GZ = Buffer.from('1f8b080000000000000ad3d555f0ad0c0ef4514829cd2de0720e72750c7155087174f271552851d0c84c51f0f40bd1b4e60200063d44eb27000000', 'hex'); // a real gzip of a two-line SQL dump
+// A 1x1 WebP.
+const WEBP = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
 const HTML = '<!doctype html>\n<html><head><title>phpMyAdmin</title></head><body>Missing parameter: what<br>Missing parameter: export_type</body></html>';
 function startSite() {
   return new Promise((resolve) => {
@@ -69,6 +71,8 @@ function startSite() {
       if (u.pathname === '/export') { rs.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return rs.end(HTML); }
       if (u.pathname === '/fake.gz') { rs.writeHead(200, { 'Content-Type': 'application/gzip', 'Content-Disposition': 'attachment; filename="backup.sql.gz"' }); return rs.end(HTML); }
       if (u.pathname === '/real.gz') { rs.writeHead(200, { 'Content-Type': 'application/gzip' }); return rs.end(GZ); }
+      // Like Openverse's /thumb/: a link with no extension that answers a WebP picture.
+      if (u.pathname === '/thumb/') { rs.writeHead(200, { 'Content-Type': 'image/webp' }); return rs.end(WEBP); }
       rs.writeHead(404); rs.end('no');
     });
     server.listen(SITE_PORT, '127.0.0.2', () => resolve(server));
@@ -184,10 +188,13 @@ async function live() {
 
   const use = await api('POST', '/projects/use', { name: 'Preflight Film' });
   ok('project created with buckets', use.status === 200 && fs.existsSync(path.join(PROJECTS, 'Preflight Film', '04 Photos')), JSON.stringify(use.data).slice(0, 120));
-  const pick = img.data.items.find((i) => i.provider === 'wikimedia') || img.data.items[0];
-  const dl = await api('POST', '/images/download', { items: [pick], size: 'small', query: 'coffee cup' });
-  const [imgJob] = await jobsDone(dl.data.jobs.map((j) => j.id), 120);
-  ok('image lands in the project photos bucket', imgJob && imgJob.status === 'done' && imgJob.file.includes(path.join('Preflight Film', '04 Photos')) && fs.existsSync(path.join(path.dirname(imgJob.file), 'manifest.csv')), imgJob && (imgJob.error || imgJob.file));
+  // One picture from every source that answered, whichever comes first: Openverse's small size is a WebP behind a
+  // link without an extension, Wikimedia's a JPEG. Each must land under its real type.
+  const picks = [...new Map((img.data.items || []).map((i) => [i.provider, i])).values()];
+  const dl = await api('POST', '/images/download', { items: picks, size: 'small', query: 'coffee cup' });
+  const imgJobs = await jobsDone(((dl.data && dl.data.jobs) || []).map((j) => j.id), 120);
+  const goodImage = (j) => j && j.status === 'done' && j.file.includes(path.join('Preflight Film', '04 Photos')) && /\.(jpg|png|gif|webp)$/i.test(j.file) && fs.existsSync(j.file) && fs.existsSync(path.join(path.dirname(j.file), 'manifest.csv'));
+  ok('image lands in the project photos bucket', picks.length > 0 && imgJobs.length === picks.length && imgJobs.every(goodImage), imgJobs.map((j) => `${j.title}: ${j.error || j.file}`).join(' | ') || 'no pictures');
   await api('POST', '/projects/use', { name: '' });
 
   // A name that cannot resolve fails fast, so the retry path shows within seconds.
@@ -223,6 +230,11 @@ async function live() {
   const exp = await api('POST', '/download', { url: `${SITE}/export`, title: 'localhost.sql.gz', option: { kind: 'file', name: 'localhost.sql.gz', expect: { contentType: 'application/gzip', disposition: 'attachment; filename="localhost.sql.gz"' } } });
   const [expJob] = await jobsDone([exp.data.id], 30);
   ok('a page where Chrome got a file is refused before download', expJob && expJob.status === 'error' && expJob.errorCode === 'html-instead-of-file', expJob && `${expJob.status} ${expJob.errorCode} ${expJob.error}`);
+  // A WebP served where the name says .jpg (an image search's "small" size) is kept, as .webp.
+  const webpName = require(path.join(ROOT, 'helper', 'images.js')).fileName({ id: 'openverse:pf1', provider: 'openverse', sizes: { small: `${SITE}/thumb/` } }, 'small', 0);
+  const wp = await api('POST', '/download', { url: `${SITE}/thumb/`, title: webpName, option: { kind: 'file', name: webpName } });
+  const [wpJob] = await jobsDone([wp.data.id], 30);
+  ok('a WebP served as the small size lands as .webp', /\.jpg$/.test(webpName) && wpJob && wpJob.status === 'done' && /\.webp$/.test(wpJob.file) && fs.readFileSync(wpJob.file).toString('latin1', 8, 12) === 'WEBP', wpJob && `${webpName} -> ${wpJob.status} ${wpJob.error || wpJob.file}`);
   const real = await api('POST', '/download', { url: `${SITE}/real.gz`, title: 'real.gz', option: { kind: 'file', name: 'real.gz' } });
   const [realJob] = await jobsDone([real.data.id], 30);
   ok('a true gzip downloads and keeps its name', realJob && realJob.status === 'done' && /real\.gz$/.test(realJob.file) && fs.readFileSync(realJob.file).toString('hex', 0, 2) === '1f8b', realJob && (realJob.error || realJob.file));

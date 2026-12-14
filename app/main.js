@@ -320,7 +320,10 @@ function showWindow(page) {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
-  if (page) win.webContents.send('kd:navigate', page);
+  if (page) {
+    const send = () => { if (win && !win.isDestroyed()) win.webContents.send('kd:navigate', page); };
+    if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send); else send();
+  }
 }
 
 function createTray() {
@@ -330,7 +333,7 @@ function createTray() {
   trayPanel.start(); // the downloads' own icon, only while something downloads
   const menu = () => Menu.buildFromTemplate([
     { label: 'Open K Downloader', click: () => showWindow() },
-    { label: 'Downloads manager', click: () => manager.show() },
+    { label: 'Downloads', click: () => showWindow('downloads') },
     ...(manager.shutdownPending() ? [{ label: 'Cancel shutdown', click: () => { manager.cancelShutdown(); createTrayMenu(); } }] : []),
     { label: 'Paste links', click: () => showWindow('links') },
     { label: 'Open downloads folder', click: () => { fs.mkdirSync(settings.out, { recursive: true }); shell.openPath(settings.out); } },
@@ -351,9 +354,13 @@ let createTrayMenu = () => {};
 // Asks where to save (with every drive's free space), then shows that download's progress: app/dlwindow.js.
 const downloadWindows = require('./dlwindow.js')({ api, getSettings: () => settings, saveSettings, icon: ICON, log: (t) => logLine(t) });
 const askSave = (p) => downloadWindows.ask(p);
-// The downloads manager (every download, the queue, category folders, the scheduler): app/manager.js.
-const manager = require('./manager.js')({ api, getSettings: () => settings, saveSettings, icon: ICON, showDownload: (id) => downloadWindows.show(id), log: (t) => logLine(t) });
-ipcMain.handle('kd:manager', () => manager.show());
+// The Downloads page's side in the app (the list, the queue, category folders, logins, the scheduler, the "Download
+// complete" box): app/manager.js. Since 3.16.0 the list is the main window's home page, not a window of its own.
+const doneBox = require('./donebox.js')({ icon: ICON, getLang: () => uiLang(), saveSettings, showMain: (p) => showWindow(p), log: (t) => logLine(t) });
+const manager = require('./manager.js')({
+  api, getSettings: () => settings, saveSettings, icon: ICON, showDownload: (id) => downloadWindows.show(id), log: (t) => logLine(t),
+  getWin: () => win, showMain: (p) => showWindow(p), onPrefs: () => dropBox.apply(), doneBox, isWindowOpen: (id) => downloadWindows.isOpen(id),
+});
 // Gaming mode: a full-screen game slows or pauses the downloads (app/gaming.js). Started once the helper is up.
 const gaming = require('./gaming.js').createGaming({ api, log: (t) => logLine(t) });
 
@@ -376,6 +383,20 @@ const clipWatch = require('./clipwatch.js').createClipWatch({
     if (r.status !== 200) notify('K Downloader', (r.data && r.data.error) || `Could not start ${item.name || item.url}`);
   },
 });
+// A link dropped on the drop box (app/dropbox.js): a file downloads (with the Save-as window when that is on); a
+// video page, or any other page, opens the app on it to pick a quality.
+async function downloadLink(url) {
+  const c = require('./clipwatch.js').classify(url);
+  if (c && c.kind === 'file') {
+    const r = await api('POST', '/download', { url: c.url, title: c.name || c.url, option: { kind: 'file', name: c.name }, ask: true });
+    if (r.status !== 200) notify('K Downloader', (r.data && r.data.error) || `Could not start ${c.name || c.url}`);
+    return;
+  }
+  showWindow('downloads');
+  const send = () => { if (win && !win.isDestroyed()) win.webContents.send('kd:lookup', url); };
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send); else send();
+}
+const dropBox = require('./dropbox.js')({ getSettings: () => settings, saveSettings, getLang: () => uiLang(), api, onLink: downloadLink, showMain: (p) => showWindow(p), log: (t) => logLine(t) });
 // The downloads' own tray icon and its panel: app/traypanel.js. The fixed id lets Windows remember where the user put
 // the icon although it comes and goes; Windows ties such an id to one program file, so only the installed app uses it.
 const DOWNLOADS_ICON_ID = '6f0c1f0e-3b7a-4c52-9d41-2a8e5b7c9d13';
@@ -384,7 +405,7 @@ const makeDownloadsTray = () => {
   const image = nativeImage.createFromPath(path.join(__dirname, 'tray-down.ico'));
   return installedHere() ? new Tray(image, DOWNLOADS_ICON_ID) : new Tray(image);
 };
-const trayPanel = require('./traypanel.js').createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon: ICON, makeTray: makeDownloadsTray, getLang: uiLang, showDownload: (id) => downloadWindows.show(id), showApp: () => showWindow(), showManager: () => manager.show(), log: (t) => logLine(t) });
+const trayPanel = require('./traypanel.js').createTrayPanel({ api, BrowserWindow, ipcMain, screen, icon: ICON, makeTray: makeDownloadsTray, getLang: uiLang, showDownload: (id) => downloadWindows.show(id), showApp: () => showWindow(), showManager: () => showWindow('downloads'), log: (t) => logLine(t) });
 ipcMain.handle('kdc:init', (e) => clipWatch.init(e.sender));
 ipcMain.handle('kdc:answer', (e, yes) => clipWatch.answer(e.sender, yes));
 
@@ -517,7 +538,10 @@ if (!app.requestSingleInstanceLock()) {
     watchHelper();
     gaming.start();
     // Back from sleep: downloads waiting to retry a lost connection try again now, not minutes later.
-    powerMonitor.on('resume', () => { logLine('resume from sleep'); setTimeout(() => api('POST', '/queue/wake', {}), 5000); });
+    // Back from sleep or hibernate: downloads waiting for the network try again by themselves, no click. The network
+    // can take a while to come back after hibernate, so the helper is woken a few times; it also checks by itself
+    // every few seconds while downloads wait for the connection.
+    powerMonitor.on('resume', () => { logLine('resume from sleep'); for (const ms of [5000, 20000, 60000]) setTimeout(() => api('POST', '/queue/wake', {}), ms); });
     updater = createUpdater({ getSource: () => settings.updateSource, dataDir: DATA, log: logLine, onChange: (st) => { if (win && !win.isDestroyed()) win.webContents.send('kd:update', { ...st, autoInstall: settings.autoInstall }); if (tray) createTrayMenu(); } });
     const updated = updater.updated();
     if (updated) {
@@ -528,6 +552,7 @@ if (!app.requestSingleInstanceLock()) {
       notify('K Downloader did not update', `Version ${updater.state().failed} did not install. Open K Downloader, Settings, to try again.`);
     }
     createTray();
+    dropBox.apply();
     createWindow();
     clipWatch.start();
     // At sign-in the app is hidden, so an installer already checked and waiting can run before anyone notices.

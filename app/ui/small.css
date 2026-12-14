@@ -1,0 +1,34 @@
+/* The small windows: the "Download complete" box and the drop box. Same colours as the main window. */
+:root { --bg: #17181b; --panel: #1f2125; --line: #2a2c31; --line2: #3a3d44; --text: #f2f3f5; --muted: #a4a8b0; --green: #3bf0a0; --deep: #07382b; --mid: #15803d; color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 14px/1.45 "Segoe UI", Tahoma, Arial, sans-serif; color: var(--text); overflow: hidden; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+[hidden] { display: none !important; }
+.btn { min-height: 34px; padding: 5px 16px; border: 1px solid var(--line2); border-radius: 8px; background: #26282d; font-weight: 600; white-space: nowrap; }
+.btn:hover { background: #30333a; }
+.btn.primary { border-color: var(--mid); background: var(--mid); color: #fff; }
+.btn.primary:hover { background: #166534; }
+.link { padding: 0; border: 0; background: none; color: #86efac; font-size: 12px; }
+.link:hover { text-decoration: underline; }
+.grow { flex: 1; }
+
+body.done { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px 14px; background: var(--bg); }
+.done .head { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.done .ok { width: 26px; height: 26px; flex: none; fill: var(--deep); stroke: var(--green); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.done .ok circle { stroke: none; }
+.done .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; }
+.done .meta { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; unicode-bidi: plaintext; }
+.done .never { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin-top: auto; }
+.done .never input { accent-color: #16a34a; }
+.done .buttons { display: flex; gap: 8px; align-items: center; }
+
+body.drop { background: transparent; user-select: none; }
+.drop .box { position: absolute; inset: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 2px solid var(--mid); border-radius: 18px; background: rgba(23, 24, 27, .92); cursor: grab; transition: border-color .15s, transform .15s; }
+.drop .box svg { width: 40px; height: 40px; pointer-events: none; }
+.drop .box.over { border-color: var(--green); transform: scale(1.06); background: rgba(7, 56, 43, .95); }
+.drop .box.got { border-color: var(--green); }
+.drop .line { max-width: 72px; color: var(--muted); font-size: 10px; line-height: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+/* A file name and folder read left to right, but sit on the right edge in Arabic like the rest of the box. */
+html[dir=rtl] .done .name, html[dir=rtl] .done .meta { text-align: right; }

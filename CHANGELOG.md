@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.16.0 (2026-12-14)
+- **One window.** The Downloads manager is no longer a separate window: **Downloads** is the app's first page, with the
+  link box at the top, the list below it and its filters and queues in the sidebar, beside Links, Browser, Images,
+  Footage and History. The tray, the tray panel and everything that opened the manager now open this page. The
+  manager's settings moved into the one **Settings** page, which has quick links to its sections. The whole window
+  follows the language chosen in Settings, Arabic right to left or English left to right.
+- **Download complete box** with Open, Open folder and Close, also for downloads started without their window
+  (Settings can turn it off; it stays away while you play).
+- **Drop box** (Settings, off by default): drop a link on it from the browser and it downloads.
+- **Site logins** for sites that ask for a user name and password (HTTP), saved encrypted with Windows (DPAPI).
+- **Mirrors:** Add mirror… in the download window gives aria2 a second link to the same file (the size is checked).
+- **Start without the window** for a site or a file type, chosen in the download window.
+- **Archive test** after rar, zip and 7z downloads, at the lowest priority: Archive OK or Damaged in the list.
+- **Disk advice:** SSD or HDD on each drive in the download window, and a note when a hard disk or a full drive is picked.
+- **Move to another drive…** for a finished download: copy, check the size, delete the original.
+- **Downloads go on by themselves** after sleep and when the network comes back.
+- **Queue report** when a queue finishes: done, failed and free space per drive, as a notification and in History.
+- A direct file link pasted on the Downloads page downloads as a file at once. The Refresh link prompt takes a link
+  again (it only took numbers in 3.15.4).
+
 ## 3.15.4 (2026-12-14)
 - **Big files on a hard disk start at once.** A 20 GB file on D: (a hard disk) stood on "Preparing space on the disk"
   for more than 30 s with no data, because each of the 16 connections wrote far into the file and Windows first

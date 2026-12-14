@@ -1,5 +1,6 @@
 'use strict';
-// The window is the browser panel grown up: same helper, same options, plus settings and a jobs column.
+// The main window: Downloads (the list itself is downloads.js), Links, Browser, Images, Footage, History, Settings.
+// Its texts are English here; i18n.js shows them in Arabic when the app is set to Arabic.
 
 const AUDIO_OPTIONS = [
   { format: 'mp3-320', title: 'MP3 High quality', note: '320 kbps' },
@@ -31,15 +32,6 @@ const ERRORS = {
   offline: 'The helper is not running. It restarts by itself; if this stays, restart K Downloader.',
   unknown: 'Something unexpected went wrong.',
 };
-// Plain file links fail for other reasons than videos do.
-const FILE_ERRORS = {
-  unavailable: 'The link answered 404: it expired, or the file is only served while logged in to that site.',
-  login: 'The site asks for a login before it gives this file.',
-  refused: 'The site refused the download (HTTP 403). Open the page in the K Downloader browser and save it from there.',
-  method: 'The page sends this file through a form, so only the browser can save it. Turn the K switch off in Chrome and download it again.',
-  'html-instead-of-file': 'The site sent a web page instead of the file (an error or login page). Nothing was saved; download it from the page itself.',
-};
-
 const $ = (id) => document.getElementById(id);
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
@@ -90,6 +82,7 @@ const errorText = (err) => `${ERRORS[err.code] || ERRORS.unknown}${err.message &
 /* ---------- navigation ---------- */
 
 function go(page) {
+  if (page === 'download' || page === 'manager') page = 'downloads';
   for (const b of document.querySelectorAll('.nav')) b.classList.toggle('on', b.dataset.page === page);
   for (const p of document.querySelectorAll('.page')) p.classList.toggle('on', p.id === `page-${page}`);
   if (page === 'history') renderHistory();
@@ -97,14 +90,23 @@ function go(page) {
   if (page === 'footage') { loadVideoProviders(); $('vid-q').focus(); }
   kd.browserShow(page === 'browser');
   if (page === 'browser') requestAnimationFrame(sendBrowserBounds);
-  if (page === 'settings') { renderSettings(); drawGpu(); kd.update('state').then(drawUpdate); }
+  if (page === 'settings') { renderSettings(); drawGpu(); kd.update('state').then(drawUpdate); if (window.onSettingsPage) window.onSettingsPage(); }
   if (page === 'setup') renderSetup();
   if (page === 'links') $('links').focus();
+  if (page === 'downloads' && window.onDownloadsPage) window.onDownloadsPage();
 }
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.page)));
+// Settings: the section chips at the top scroll to their part of the page.
+document.querySelectorAll('.set-nav [data-go]').forEach((b) => b.addEventListener('click', () => $(b.dataset.go).scrollIntoView({ behavior: 'smooth', block: 'start' })));
 kd.onNavigate(go);
 // A video link chosen from the clipboard popup: open it here to pick a quality.
-kd.onLookup((url) => { go('download'); lookup(url); });
+kd.onLookup((url) => { go('downloads'); lookup(url); });
+// The quality chooser above the Downloads list shows only while it has something in it.
+new MutationObserver(() => { $('info-wrap').hidden = !$('info').childElementCount; }).observe($('info'), { childList: true });
+$('info-close').addEventListener('click', () => { $('info').replaceChildren(); $('url').value = ''; });
+// A link to a file (.zip, .mp4, .exe…) is downloaded as a file at once; any other link is looked up for its qualities.
+const FILE_EXT = /\.(zip|rar|7z|tar|gz|tgz|bz2|xz|zst|iso|img|cab|exe|msi|msix|appx|apk|xapk|dmg|pkg|deb|rpm|pdf|docx?|xlsx?|pptx?|txt|csv|epub|mp3|m4a|aac|flac|wav|ogg|opus|mp4|mkv|avi|mov|wmv|webm|m4v|ts|mpg|mpeg|jpg|jpeg|png|gif|webp|bin|r\d{2}|\d{3})$/i;
+function fileLink(url) { try { const u = new URL(url); return FILE_EXT.test(decodeURIComponent(u.pathname)) ? decodeURIComponent(u.pathname.split('/').pop()) : ''; } catch { return ''; } }
 
 /* ---------- download page ---------- */
 
@@ -221,6 +223,16 @@ async function lookup(url) {
   if (!url) return;
   $('url').value = url;
   const box = $('info');
+  const name = fileLink(url);
+  if (name) {
+    try {
+      await api('POST', '/download', { url, title: name, option: { kind: 'file', name }, ask: true });
+      $('url').value = '';
+      toast(`Downloading ${name}`);
+      pollJobs();
+    } catch (e) { alertBox(errorText(e)); }
+    return;
+  }
   box.replaceChildren(h('div', { class: 'state' }, h('div', { class: 'spin' }), 'Getting available qualities...'));
   try {
     const info = await api('POST', '/info', { url });
@@ -230,7 +242,7 @@ async function lookup(url) {
     const asFile = async () => {
       try {
         await api('POST', '/download', { url, title: url, option: { kind: 'file' } });
-        box.replaceChildren(h('div', { class: 'state' }, 'Downloading it as a file. Watch the column on the right.'));
+        box.replaceChildren(h('div', { class: 'state' }, 'Downloading it as a file. It is in the list below.'));
         pollJobs();
       } catch (e2) { alertBox(errorText(e2)); }
     };
@@ -381,7 +393,7 @@ $('b-fwd').addEventListener('click', () => kd.browser('forward'));
 $('b-reload').addEventListener('click', () => kd.browser($('b-reload').textContent === '×' ? 'stop' : 'reload'));
 $('b-ext').addEventListener('click', () => kd.browser('external'));
 $('b-clear').addEventListener('click', async () => { await kd.browser('clear'); toast('Signed out of every site in the built-in browser.'); kd.browser('reload'); });
-$('b-dl').addEventListener('click', () => { if (!browserUrl) return; go('download'); lookup(browserUrl); });
+$('b-dl').addEventListener('click', () => { if (!browserUrl) return; go('downloads'); lookup(browserUrl); });
 function toast(text) {
   const el = h('div', { class: 'toast' }, text);
   document.body.append(el);
@@ -555,11 +567,20 @@ $('setup-chrome').addEventListener('click', async () => { const ok = await kd.op
 $('setup-edge').addEventListener('click', async () => { const ok = await kd.openExtensionsPage('edge'); $('setup-ext-note').textContent = ok ? 'Edge opened on its extensions page; the folder path is in your clipboard.' : 'Edge was not found on this PC.'; });
 $('setup-extfolder').addEventListener('click', async () => { const s = await kd.settings(); kd.copy(s.extensionDir); kd.openPath(s.extensionDir); $('setup-ext-note').textContent = 'Folder path copied and the folder opened.'; });
 $('setup-out').addEventListener('click', async () => { await kd.chooseFolder('out'); renderSetup(); });
-$('setup-done').addEventListener('click', async () => { await kd.setupDone(); go('download'); });
+$('setup-done').addEventListener('click', async () => { await kd.setupDone(); go('downloads'); });
 $('open-setup').addEventListener('click', () => go('setup'));
 $('credit-mail').addEventListener('click', (e) => { e.preventDefault(); kd.openExternal('https://www.linkedin.com/in/kareemtokka/'); });
 
 /* ---------- history ---------- */
+
+// 3.16: a queue's report (no file), and the archive test of a finished rar, zip or 7z.
+const countOf = (x) => (Array.isArray(x) ? x.length : Number(x) || 0);
+function reportLine(e) {
+  const r = e.report || {};
+  const free = (r.drives || []).map((d) => `${d.drive} ${fmtSize(d.free || 0)}`).join(', ');
+  return [`${countOf(r.done)} done, ${countOf(r.failed)} failed`, free ? `Free: ${free}` : '', new Date(e.at).toLocaleString('en-GB')];
+}
+const archiveLine = (a) => (!a ? '' : a.state === 'ok' ? 'Archive OK' : a.state === 'bad' ? `Damaged: ${a.detail || ''}` : '');
 
 async function renderHistory() {
   const box = $('history');
@@ -573,7 +594,8 @@ async function renderHistory() {
     if (!shown.length) return box.replaceChildren(h('div', { class: 'state' }, entries.length ? 'No results.' : 'No downloads yet.'));
     box.replaceChildren(...shown.map((e) => h('div', { class: 'hrow' },
       h('div', { style: 'min-width:0' }, h('div', { class: 'job-title', title: e.file || e.title, dir: 'auto' }, e.title),
-        h('div', { class: 'job-line' }, [e.label, formatBytes(e.size), new Date(e.at).toLocaleString('en-GB'), e.exists ? '' : 'File deleted'].filter(Boolean).join(' · '))),
+        h('div', { class: 'job-line' }, (e.kind === 'report' ? reportLine(e) : [e.label, formatBytes(e.size), new Date(e.at).toLocaleString('en-GB'), e.exists ? '' : 'File deleted', archiveLine(e.archive)]).filter(Boolean).join(' · ')),
+        e.kind === 'report' && e.report && e.report.failed && e.report.failed.length ? h('div', { class: 'job-line err', dir: 'auto' }, e.report.failed.slice(0, 5).map((f) => `${f.title}: ${f.error || ''}`).join(' · ')) : null),
       h('div', { style: 'white-space:nowrap' },
         e.exists ? h('button', { class: 'link', onclick: () => kd.showItem(e.file) }, 'Show') : null,
         h('button', { class: 'link', onclick: async () => { await api('POST', `/history/${e.id}/remove`, {}); entries = entries.filter((x) => x !== e); draw(); } }, 'Remove')))));
@@ -629,7 +651,7 @@ async function drawGpu() {
     $('gpu-install').hidden = !g.nvidia || g.installed || installing;
     $('gpu-note').textContent = !g.nvidia ? 'No NVIDIA card found. Subtitles are made on the processor.'
       : g.installed ? `Installed. Subtitles use the ${g.nvidia.name} (driver ${g.nvidia.driver}).`
-      : installing ? 'Downloading the GPU engine, see the column on the right.'
+      : installing ? 'Downloading the GPU engine, see the Downloads list.'
       : `${g.nvidia.name} found (driver ${g.nvidia.driver}). The GPU build of the speech engine makes subtitles several times faster.${g.nvidia.cuda12 ? '' : ' Update the NVIDIA driver to 551 or newer first.'}`;
   } catch { $('gpu-note').textContent = 'Helper offline.'; }
 }
@@ -639,7 +661,6 @@ $('open-out').addEventListener('click', () => kd.openPath());
 $('change-out').addEventListener('click', async () => { $('out').textContent = await kd.chooseFolder('out'); });
 $('change-cache').addEventListener('click', async () => { await kd.chooseFolder('cache'); renderSettings(); });
 $('ask-where').addEventListener('change', async (e) => { await kd.setOption('askWhere', e.target.checked); renderSettings(); });
-$('open-manager').addEventListener('click', () => kd.manager());
 $('clip-watch').addEventListener('change', async (e) => { await kd.setOption('clipWatch', e.target.checked); renderSettings(); });
 $('partials').addEventListener('change', async (e) => { await kd.setOption('partials', e.target.value); renderSettings(); });
 $('keep-days').addEventListener('change', async (e) => { await kd.setOption('keepDays', Number(e.target.value)); renderSettings(); });
@@ -731,57 +752,11 @@ $('update-engine').addEventListener('click', async () => {
 $('show-code').addEventListener('click', async () => { const s = await kd.settings(); const el = $('code'); el.textContent = el.textContent.startsWith('•') ? s.pairingCode : '••••••••'; });
 $('copy-code').addEventListener('click', async () => kd.copy((await kd.settings()).pairingCode));
 
-/* ---------- jobs column ---------- */
+/* ---------- jobs (for the helper light and the GPU engine row) ---------- */
 
 let lastJobs = [];
-function jobStatusText(j) {
-  if (j.status === 'queued') return 'Queued';
-  if (j.status === 'cancelled') return 'Cancelled';
-  if (j.pausing) return 'Pausing…';
-  if (j.status === 'paused') return j.percent ? `Paused at ${Math.floor(j.percent)}%` : 'Paused (download later)';
-  // Not enough space: the helper's own sentence says how much is needed and free on which drive.
-  if (j.status === 'error' && j.errorCode === 'disk' && j.error) return j.error;
-  if (j.status === 'done') return j.kind === 'gpu-whisper' ? 'Installed' : 'Done';
-  if (j.status === 'error') return (j.kind === 'file' && FILE_ERRORS[j.errorCode]) || ERRORS[j.errorCode] || ERRORS.unknown;
-  if (j.stage === 'prepare') return 'Preparing...';
-  if (j.stage === 'process') return 'Merging and finishing the file...';
-  if (j.stage === 'subs') return 'Getting subtitles...';
-  if (j.stage === 'update') return 'Updating the engine, then trying again...';
-  if (j.stage === 'model') return `Downloading the speech model once ${Math.floor(j.percent)}%`;
-  if (j.stage === 'transcribe') return `Listening and writing subtitles ${Math.floor(j.percent)}%`;
-    if (j.stage === 'translate') return `Translating subtitles ${Math.floor(j.percent)}%`;
-  if (j.stage === 'convert') return `Converting ${Math.floor(j.percent)}%`;
-  if (j.stage === 'download' && !j.percent) return 'Downloading...';
-  const parts = [`${Math.floor(j.percent)}%`];
-  if (j.pass > 1) parts.push(`Part ${j.pass}`);
-  if (j.speed) parts.push(`${formatBytes(j.speed)}/s`);
-  if (j.eta) parts.push(`${formatTime(j.eta)} left`);
-  return parts.join(' · ');
-}
-const jobAction = (text, route) => h('button', { class: 'link', onclick: () => api('POST', route, {}).then(pollJobs).catch(() => {}) }, text);
-function renderJobs() {
-  const box = $('jobs');
-  if (!lastJobs.length) { box.hidden = true; return; }
-  box.hidden = false;
-  const active = lastJobs.filter((j) => ['queued', 'running', 'paused'].includes(j.status));
-  box.replaceChildren(...[
-    h('div', { class: 'section', style: 'margin-top:0' }, active.length ? `Downloads · ${active.length} active` : 'Downloads', ' ', h('button', { class: 'link', onclick: () => kd.manager() }, 'Manager')),
-    ...lastJobs.slice(0, 40).map((j) => {
-      const running = ['queued', 'running'].includes(j.status);
-      const file = j.kind === 'file';
-      // A plain file has its own window (progress, pause, other drive when space is short), like a download manager.
-      const win = file ? h('button', { class: 'link', onclick: () => kd.downloadWindow(j.id) }, 'Window') : null;
-      return h('div', { class: 'job' },
-        h('div', { class: 'job-title', title: j.title }, `${j.label} · `, h('bdi', {}, j.title)),
-        running || j.status === 'paused' ? h('div', { class: 'bar' }, h('div', { class: 'fill', style: `width:${j.percent}%` })) : null,
-        h('div', { class: 'job-line', style: 'justify-content:space-between' },
-          h('span', { class: j.status === 'error' ? 'err' : '', title: j.error || '' }, jobStatusText(j)),
-          h('span', {}, running ? [win, file && j.status === 'running' ? jobAction('Pause', `/jobs/${j.id}/pause`) : null, jobAction('Cancel', `/jobs/${j.id}/cancel`)]
-            : j.status === 'paused' ? [win, jobAction('Resume', `/jobs/${j.id}/resume`), jobAction('Cancel', `/jobs/${j.id}/cancel`)]
-              : [j.status === 'done' ? h('button', { class: 'link', onclick: () => kd.showItem(j.file) }, 'Show') : null, j.status === 'error' ? win : null, jobAction('Hide', `/jobs/${j.id}/remove`)])));
-    }),
-    active.length > 1 ? jobAction('Cancel all', '/jobs/cancel-all') : null].filter(Boolean));
-}
+// The jobs column of old is the Downloads list now (downloads.js); this keeps the helper light and the GPU row current.
+function renderJobs() {}
 async function pollJobs() {
   try {
     const data = await api('GET', '/jobs');

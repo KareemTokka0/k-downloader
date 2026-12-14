@@ -17,4 +17,6 @@ contextBridge.exposeInMainWorld('kdw', {
   exists: (dir, name) => ipcRenderer.invoke('kdw:exists', dir, name),
   freeName: (dir, name) => ipcRenderer.invoke('kdw:freeName', dir, name),
   openExisting: (dir, name) => ipcRenderer.invoke('kdw:openExisting', dir, name),
+  advice: (size, dir) => ipcRenderer.invoke('kdw:advice', size, dir),
+  mirror: (url) => ipcRenderer.invoke('kdw:mirror', url),
 });

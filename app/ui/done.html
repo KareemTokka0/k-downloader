@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<title>K Downloader</title>
+<link rel="stylesheet" href="small.css">
+</head>
+<body class="done">
+<div class="head">
+  <svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7 12.5l3.2 3.2L17 9"/></svg>
+  <b id="title"></b>
+</div>
+<div id="name" class="name" dir="auto"></div>
+<div id="meta" class="meta" dir="auto"></div>
+<div id="more" class="more" hidden><button id="list" class="link" type="button"></button></div>
+<label class="never"><input id="never" type="checkbox"> <span id="never-t"></span></label>
+<div class="buttons">
+  <button id="open" class="btn primary" type="button"></button>
+  <button id="folder" class="btn" type="button"></button>
+  <span class="grow"></span>
+  <button id="close" class="btn" type="button"></button>
+</div>
+<script src="done.js"></script>
+</body>
+</html>

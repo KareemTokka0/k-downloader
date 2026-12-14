@@ -8,6 +8,9 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const net = require('net');
+const dns = require('dns');
+const { pipeline } = require('stream/promises');
 const images = require('./images.js');
 const videos = require('./videos.js');
 const translate = require('./translate.js');
@@ -64,8 +67,19 @@ const queueCfg = (() => {
   cfg.extract = cleanExtract(saved.extract);
   // Connections for one file, like IDM's "Max. connections number".
   cfg.connections = Number.isInteger(saved.connections) && saved.connections >= 1 && saved.connections <= 16 ? saved.connections : 16;
+  // Test .zip/.rar/.7z files after they are downloaded (3.16).
+  cfg.archiveTest = saved.archiveTest !== false;
+  // The last report of each queue (3.16): what finished, what failed, free space.
+  cfg.report = cleanReport(saved.report);
+  (Array.isArray(saved.queues) ? saved.queues : []).forEach((s) => { const q = s && cfg.queues.find((x) => x.id === s.id); if (q) q.report = cleanReport(s.report); });
   return cfg;
 })();
+// A queue report as saved by this helper; anything else is dropped.
+function cleanReport(r) {
+  if (!r || typeof r !== 'object' || !Number.isFinite(r.at)) return null;
+  const arr = (x) => (Array.isArray(x) ? x.slice(0, 1000) : []);
+  return { queue: String(r.queue || ''), name: String(r.name || ''), at: r.at, done: arr(r.done), failed: arr(r.failed), drives: arr(r.drives) };
+}
 // Weekdays 0..6 (0 = Sunday), each once, in order. Empty = every day.
 function cleanDays(x) { return [...new Set((Array.isArray(x) ? x : []).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort(); }
 function isClock(s) { return typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s); }
@@ -97,7 +111,7 @@ function cleanSchedule(x) {
 const queueOf = (id) => (!id || id === 'main' ? queueCfg : queueCfg.queues.find((q) => q.id === id) || queueCfg);
 const qid = (q) => (q === queueCfg ? 'main' : q.id);
 const allQueues = () => [queueCfg, ...queueCfg.queues];
-const saveQueueCfg = () => { try { fs.writeFileSync(QUEUE_CONFIG_FILE, JSON.stringify({ ...queueCfg, startedSome: undefined, queues: queueCfg.queues.map((q) => ({ ...q, startedSome: undefined })) }, null, 2)); } catch { /* disk */ } };
+const saveQueueCfg = () => { try { fs.writeFileSync(QUEUE_CONFIG_FILE, JSON.stringify({ ...queueCfg, startedSome: undefined, run: undefined, queues: queueCfg.queues.map((q) => ({ ...q, startedSome: undefined, run: undefined })) }, null, 2)); } catch { /* disk */ } };
 const CATEGORY_EXT = {
   video: 'mp4 mkv avi mov wmv flv webm m4v ts m2ts mpg mpeg 3gp mxf',
   music: 'mp3 m4a aac flac wav ogg opus wma aiff',
@@ -158,6 +172,9 @@ const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const HISTORY_FILE = path.join(DATA, 'history.json');
 const ENGINE_FILE = path.join(DATA, 'engine.json');
 const KEYS_FILE = path.join(DATA, 'keys.json');
+// Site logins (HTTP auth), passwords encrypted with DPAPI (3.16).
+const logins = require('./logins.js').create(path.join(DATA, 'logins.json'));
+const mask = (text) => logins.mask(text);
 // One JSON line per Defender scan, for K Guard to read.
 const SCANS_LOG = path.join(DATA, 'scans.log');
 const MPCMDRUN = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Windows Defender', 'MpCmdRun.exe');
@@ -428,18 +445,27 @@ const history = loadHistory();
 
 function saveHistory() {
   const next = `${HISTORY_FILE}.tmp`;
-  fs.writeFileSync(next, JSON.stringify(history));
+  // A move in progress is not saved: after a restart it is simply not running any more.
+  fs.writeFileSync(next, JSON.stringify(history.map((h) => (h.moving ? { ...h, moving: undefined } : h))));
   fs.renameSync(next, HISTORY_FILE);
+}
+// A queue report in the history list (3.16): no file, kind 'report'.
+const isReport = (h) => h && h.kind === 'report';
+function addReportToHistory(report) {
+  history.unshift({ id: crypto.randomBytes(6).toString('hex'), kind: 'report', title: `Queue report: ${report.name}`, label: 'Queue report', file: '', size: 0, at: report.at, report });
+  history.length = Math.min(history.length, MAX_HISTORY);
+  saveHistory();
 }
 
 function addHistory(job) {
   if (!job.file || !fs.existsSync(job.file)) return;
-  const old = history.findIndex((h) => h.file === job.file);
+  const old = history.findIndex((h) => !isReport(h) && h.file === job.file);
   if (old >= 0) history.splice(old, 1);
   history.unshift({
     id: crypto.randomBytes(6).toString('hex'),
     videoId: job.videoId, key: job.key, url: job.url, title: job.title, label: job.label,
     file: job.file, size: fs.statSync(job.file).size, at: Date.now(),
+    ...(job.archive ? { archive: job.archive } : {}),
   });
   history.length = Math.min(history.length, MAX_HISTORY);
   saveHistory();
@@ -447,11 +473,11 @@ function addHistory(job) {
 
 function findDownloaded(videoId, key) {
   if (!videoId || !key) return null;
-  return history.find((h) => h.videoId === videoId && h.key === key && fs.existsSync(h.file)) || null;
+  return history.find((h) => !isReport(h) && h.file && h.videoId === videoId && h.key === key && fs.existsSync(h.file)) || null;
 }
 
 const doneKeys = (videoId) =>
-  history.filter((h) => h.videoId === videoId && fs.existsSync(h.file)).map((h) => h.key);
+  history.filter((h) => !isReport(h) && h.file && h.videoId === videoId && fs.existsSync(h.file)).map((h) => h.key);
 
 /* ---------- download jobs ---------- */
 
@@ -499,7 +525,7 @@ function saveQueue() {
     const pending = [...jobs.values()].filter((j) => ['queued', 'running', 'asking', 'paused'].includes(j.status)).sort((a, b) => a.order - b.order).map((j) => ({
       id: j.id, url: j.url, title: j.title, option: { ...j.option, cookie: undefined }, folder: j.folder, base: j.base, videoId: j.videoId, key: j.key, force: j.force, fallbackToFile: j.fallbackToFile, attempts: j.attempts || 0,
       paused: j.status === 'paused' || pausingNow(j), later: Boolean(j.later), limit: j.limit || 0, queuePaused: Boolean(j.queuePaused), size: j.size || 0, queue: j.queue || 'main',
-      checksum: j.checksum || null, partUrl: j.partUrl || '', gamingPaused: Boolean(j.gamingPaused),
+      checksum: j.checksum || null, partUrl: j.partUrl || '', gamingPaused: Boolean(j.gamingPaused), mirrors: j.mirrors || [],
     }));
     try { fs.writeFileSync(QUEUE_FILE, JSON.stringify(pending)); } catch { /* disk */ }
   }, 300);
@@ -519,6 +545,7 @@ function restoreQueue() {
     if (Number(s.size) > 0) job.size = Number(s.size);
     job.checksum = validChecksum(s.checksum);
     if (validUrl(s.partUrl)) job.partUrl = s.partUrl;
+    job.mirrors = cleanMirrors(s.mirrors, job.url);
     job.extra = 'resumed after restart';
     // A paused file keeps its place and its parts; it is not also listed as an unfinished leftover.
     if (job.option.kind === 'file') {
@@ -632,8 +659,8 @@ function publicJob(j, withPath) {
     ...(withPath ? { file: j.file || '' } : {}),
     // Waiting for the Save-as answer shows as queued, so every client (app, extension, userscript) understands it.
     id: j.id, title: j.title, label: j.label, status: shownStatus(j), stage: j.status === 'asking' ? 'asking' : stopping(j) && j.requeue ? 'prepare' : j.stage, pausing: pausingNow(j), diskBusy: diskBusy(j),
-    percent: j.percent, speed: still ? 0 : j.speed, eta: still ? 0 : j.eta, pass: j.pass, total: j.total || 0, kind: j.option.kind, extra: j.status === 'asking' ? 'Choose where to save it in the window that opened' : j.extra || '',
-    error: j.error, errorCode: j.errorCode, hasFile: Boolean(j.file),
+    percent: j.percent, speed: still ? 0 : j.speed, eta: still ? 0 : j.eta, pass: j.pass, total: j.total || 0, kind: j.option.kind, extra: j.status === 'asking' ? 'Choose where to save it in the window that opened' : mask(j.extra || ''),
+    error: mask(j.error), errorCode: j.errorCode, hasFile: Boolean(j.file),
     videoId: j.videoId, key: j.key, size: j.size || 0,
     category: categoryOf(j.file ? path.basename(j.file) : j.option.name || j.title, j.option.kind), order: j.order, later: Boolean(j.later), limit: j.limit || 0, queue: j.queue || 'main',
     ...(withPath ? { out: j.out || '', url: j.url } : {}),
@@ -641,6 +668,9 @@ function publicJob(j, withPath) {
     retryIn: j.status === 'queued' && j.stage === 'retry' ? Math.max(0, Math.ceil((j.notBefore - Date.now()) / 1000)) : 0,
     waitingNetwork: j.status === 'queued' && j.stage === 'retry' && Boolean(j.netSince), connections: j.status === 'running' && !stopping(j) ? j.connections || 0 : 0, resumable: j.resumable === undefined ? null : j.resumable,
     checksum: j.checksum || null, verify: j.verify || null, scan: j.scan || null, extracted: j.extracted || null, expired: j.errorCode === 'expired',
+    // 3.16: extra links for the same file, the archive test, and a move to another drive.
+    mirrors: j.mirrors || [], archive: j.archive || null,
+    ...(j.moving ? { moving: withPath ? j.moving : { percent: j.moving.percent } } : {}), ...(j.moveError ? { moveError: j.moveError } : {}),
     // Not enough space: how much is needed and free, and every drive, so the app can offer one with room.
     ...(j.space ? { space: j.space, drives: drives() } : {}),
   };
@@ -660,7 +690,9 @@ async function detailedJob(j) {
 async function readSegments(j) {
   const dir = j.partialDir || partialDirOf(j);
   try {
-    const name = (await fs.promises.readdir(dir)).find((n) => n.endsWith('.aria2'));
+    // While aria2 runs with its links on stdin, its control file only exists as "<name>.aria2__temp".
+    const names = await fs.promises.readdir(dir);
+    const name = names.find((n) => n.endsWith('.aria2')) || names.find((n) => n.endsWith('.aria2__temp'));
     return name ? mod('segments').parse(await fs.promises.readFile(path.join(dir, name))) : null;
   } catch { return null; }
 }
@@ -728,9 +760,43 @@ function drives() {
   const out = [];
   for (let c = 67; c <= 90; c++) {
     const root = `${String.fromCharCode(c)}:\\`;
-    try { const s = fs.statfsSync(root); if (s.blocks) out.push({ drive: root.slice(0, 2), free: s.bavail * s.bsize, total: s.blocks * s.bsize }); } catch { /* no such drive */ }
+    try {
+      const s = fs.statfsSync(root);
+      const k = driveKinds[root.slice(0, 2)] || {};
+      if (s.blocks) out.push({ drive: root.slice(0, 2), free: s.bavail * s.bsize, total: s.blocks * s.bsize, kind: k.kind || 'unknown', bus: k.bus || '' });
+    } catch { /* no such drive */ }
   }
   return out;
+}
+// What each drive letter sits on (SSD or hard disk, and how it is connected), read once at start in the background
+// (Get-Partition joined with Get-PhysicalDisk) and kept: disk advice never waits for PowerShell.
+const driveKinds = {};
+let driveKindsLoading = null;
+function loadDriveKinds() {
+  if (driveKindsLoading) return driveKindsLoading;
+  const script = "$ErrorActionPreference='SilentlyContinue'; $disks = @(Get-PhysicalDisk); @(Get-Partition | Where-Object { $_.DriveLetter } | ForEach-Object { $p = $_; $d = $disks | Where-Object { $_.DeviceId -eq [string]$p.DiskNumber } | Select-Object -First 1; [pscustomobject]@{ letter = [string]$p.DriveLetter; media = [string]$d.MediaType; bus = [string]$d.BusType } }) | ConvertTo-Json -Compress";
+  driveKindsLoading = require('./ps.js').powershell(script, '', 60000).then((out) => {
+    const list = out ? JSON.parse(out) : [];
+    for (const x of Array.isArray(list) ? list : [list]) {
+      if (!x || !/^[A-Za-z]$/.test(x.letter)) continue;
+      const media = String(x.media || '').toUpperCase();
+      driveKinds[`${x.letter.toUpperCase()}:`] = { kind: media === 'SSD' ? 'ssd' : media === 'HDD' ? 'hdd' : 'unknown', bus: String(x.bus || '').slice(0, 20) };
+    }
+  }).catch(() => { /* unknown kinds; advice still works on free space */ });
+  return driveKindsLoading;
+}
+// Where to put a download of `size` bytes that is meant for `dir`: the target drive, the SSD with the most room
+// (size + 512 MB), and a warning when the target is a hard disk or too full.
+function diskAdvice(size, dir) {
+  const all = drives();
+  const letter = driveOf(dir).toUpperCase();
+  const t = all.find((d) => d.drive.toUpperCase() === letter);
+  const free = freeBytes(dir);
+  const target = { drive: letter, kind: t ? t.kind : 'unknown', free: free === null ? (t ? t.free : 0) : free };
+  const need = size + MIN_FREE;
+  const b = all.filter((d) => d.kind === 'ssd' && d.free >= need).sort((x, y) => y.free - x.free)[0];
+  const warn = target.free < need ? 'space' : target.kind === 'hdd' ? 'hdd' : '';
+  return { target, best: b ? { drive: b.drive, kind: b.kind, free: b.free } : null, warn };
 }
 function spaceError(need, dir) {
   const free = freeBytes(dir) || 0;
@@ -746,7 +812,7 @@ function dirSize(d) {
 // onRanges hears whether the site says it can continue a file (Accept-Ranges).
 const headSize = (job) => sizeOf(job.url, job.option, (yes) => { job.resumable = yes; });
 async function sizeOf(url, option, onRanges = () => {}) {
-  const headers = { 'User-Agent': BROWSER_UA, ...(option.referer ? { Referer: option.referer } : {}), ...(option.cookie ? { Cookie: option.cookie } : {}) };
+  const headers = { 'User-Agent': BROWSER_UA, ...(option.referer ? { Referer: option.referer } : {}), ...(option.cookie ? { Cookie: option.cookie } : {}), ...(await authHeaders(url)) };
   const ask = async (method, extra) => {
     const r = await fetch(url, { method, headers: { ...headers, ...extra }, redirect: 'follow', signal: AbortSignal.timeout(8000) });
     try { if (r.body) await r.body.cancel(); } catch { /* nothing to cancel */ }
@@ -766,6 +832,11 @@ async function sizeOf(url, option, onRanges = () => {}) {
     if (g && g.status === 206) onRanges(true); else if (g && g.status === 200) onRanges(false);
   }
   return Number.isFinite(n) && n > 0 ? n : 0;
+}
+// The Authorization header for a link whose site has a saved login (Basic), or nothing.
+async function authHeaders(url) {
+  const c = await logins.credentials(url).catch(() => null);
+  return c ? { Authorization: `Basic ${Buffer.from(`${c.user}:${c.password}`, 'utf8').toString('base64')}` } : {};
 }
 
 function loadUnfinished() {
@@ -800,7 +871,7 @@ function sweepUnfinished() {
     for (const n of fs.readdirSync(FILES)) {
       const d = path.join(FILES, n);
       if (known.has(d) || active.has(d) || !fs.statSync(d).isDirectory()) continue;
-      const name = fs.readdirSync(d).find((x) => !x.endsWith('.aria2'));
+      const name = fs.readdirSync(d).find((x) => !/\.aria2(__temp)?$/.test(x));
       if (!name) { fs.rm(d, { recursive: true, force: true }, () => {}); continue; }
       list.push({ id: crypto.randomBytes(5).toString('hex'), url: '', title: name, option: null, out: '', dir: d, time: fs.statSync(d).mtime.toISOString(), legacy: true });
     }
@@ -816,7 +887,7 @@ function sweepUnfinished() {
 }
 function publicUnfinished() {
   return sweepUnfinished().map((u) => {
-    const name = (() => { try { return fs.readdirSync(u.dir).find((x) => !x.endsWith('.aria2')) || u.title; } catch { return u.title; } })();
+    const name = (() => { try { return fs.readdirSync(u.dir).find((x) => !/\.aria2(__temp)?$/.test(x)) || u.title; } catch { return u.title; } })();
     return { id: u.id, title: u.title, name, size: dirSize(u.dir), drive: driveOf(u.dir), folder: u.out || path.dirname(u.dir), time: u.time, resumable: Boolean(u.url && u.option), error: u.error || '', legacy: Boolean(u.legacy) };
   });
 }
@@ -826,11 +897,13 @@ function cleanupTmp(job) {
 }
 
 // Runs one tool for a job. The job remembers the process so cancelling always hits the current step.
-function runTool(job, exe, args, { cwd, onLine } = {}) {
+// input: text for the tool's stdin (aria2's --input-file=-), so secrets never sit in its command line.
+function runTool(job, exe, args, { cwd, onLine, input } = {}) {
   return new Promise((resolve, reject) => {
     if (job.cancelled) return reject(new Error('cancelled'));
     const proc = spawn(exe, args, { windowsHide: true, env: childEnv(), cwd: cwd || TMP });
     job.proc = proc;
+    if (input !== undefined) { proc.stdin.on('error', () => {}); proc.stdin.end(input); }
     let outBuf = '';
     let errBuf = '';
     proc.stdout.setEncoding('utf8');
@@ -850,7 +923,7 @@ function runTool(job, exe, args, { cwd, onLine } = {}) {
       job.proc = null;
       if (outBuf && onLine) onLine(outBuf);
       if (code === 0) return resolve();
-      reject(Object.assign(new Error(lastErrorLine(errBuf) || `exited with code ${code}`), { code: classifyError(errBuf), detail: errBuf.slice(-400), exitCode: code }));
+      reject(Object.assign(new Error(mask(lastErrorLine(errBuf)) || `exited with code ${code}`), { code: classifyError(errBuf), detail: mask(errBuf.slice(-400)), exitCode: code }));
     });
   });
 }
@@ -1145,12 +1218,13 @@ async function simpleDownload(job, dir) {
   let res;
   // Some hosts refuse a foreign Referer, others refuse none: try the page, then nothing, then the file's own site.
   const referers = [...new Set([job.option.referer || '', '', (() => { try { return new URL(job.url).origin + '/'; } catch { return ''; } })()])];
+  const auth = await authHeaders(job.url);
   for (const referer of referers) {
     try {
-      res = await fetch(job.url, { headers: { 'User-Agent': BROWSER_UA, ...(referer ? { Referer: referer } : {}), ...(job.option.cookie ? { Cookie: job.option.cookie } : {}) }, signal: controller.signal, redirect: 'follow' });
+      res = await fetch(job.url, { headers: { 'User-Agent': BROWSER_UA, ...(referer ? { Referer: referer } : {}), ...(job.option.cookie ? { Cookie: job.option.cookie } : {}), ...auth }, signal: controller.signal, redirect: 'follow' });
     } catch (e) {
       job.proc = null;
-      throw Object.assign(new Error(e.message), { code: job.cancelled ? 'cancelled' : 'network' });
+      throw Object.assign(new Error(mask(e.message)), { code: job.cancelled ? 'cancelled' : 'network' });
     }
     if (res.ok || ![401, 403].includes(res.status)) break;
   }
@@ -1198,7 +1272,45 @@ function savedAWebPage(file) {
 }
 
 // File types whose first bytes are fixed, and the names that should never hold a web page.
-const MAGIC = { gz: '1f8b', tgz: '1f8b', zip: '504b', docx: '504b', xlsx: '504b', pptx: '504b', apk: '504b', jar: '504b', pdf: '25504446', rar: '526172', '7z': '377abcaf', png: '89504e47', jpg: 'ffd8ff', jpeg: 'ffd8ff', gif: '474946', mp3: null, mp4: null, exe: '4d5a', msi: 'd0cf11e0' };
+const MAGIC = { gz: '1f8b', tgz: '1f8b', zip: '504b', docx: '504b', xlsx: '504b', pptx: '504b', apk: '504b', jar: '504b', pdf: '25504446', rar: '526172', '7z': '377abcaf', png: '89504e47', jpg: 'ffd8ff', jpeg: 'ffd8ff', gif: '474946', webp: '52494646', mp3: null, mp4: null, exe: '4d5a', msi: 'd0cf11e0' };
+// What a picture really is, from its first bytes: a site may send WebP or PNG where the link looked like a JPEG
+// (Openverse's /thumb/ answers image/webp).
+function imageTypeOf(head) {
+  const hex = head.toString('hex', 0, Math.min(head.length, 12));
+  if (hex.startsWith('ffd8ff')) return 'jpg';
+  if (hex.startsWith('89504e47')) return 'png';
+  if (hex.startsWith('474946')) return 'gif';
+  if (hex.startsWith('52494646') && head.length >= 12 && head.toString('latin1', 8, 12) === 'WEBP') return 'webp';
+  return '';
+}
+// A picture saved under another picture type's extension is renamed to its real type; the credits and the
+// manifest beside it follow the new name.
+function fixImageExt(job) {
+  if (!job.file || !/\.(jpe?g|png|gif|webp)$/i.test(job.file)) return;
+  let head;
+  try {
+    const fd = fs.openSync(job.file, 'r');
+    head = Buffer.alloc(16);
+    const n = fs.readSync(fd, head, 0, 16, 0);
+    fs.closeSync(fd);
+    head = head.subarray(0, n);
+  } catch { return; }
+  const real = imageTypeOf(head);
+  const now = ext(job.file).replace('jpeg', 'jpg');
+  if (!real || real === now) return;
+  const dir = path.dirname(job.file);
+  const oldName = path.basename(job.file);
+  const target = freeName(dir, `${path.basename(oldName, path.extname(oldName))}.${real}`, false);
+  fs.renameSync(job.file, target);
+  const newName = path.basename(target);
+  for (const n of ['credits.txt', 'manifest.csv']) {
+    const p = path.join(dir, n);
+    try { const t = fs.readFileSync(p, 'utf8'); if (t.includes(oldName)) fs.writeFileSync(p, t.split(oldName).join(newName)); } catch { /* none there */ }
+  }
+  if (job.title === oldName) job.title = newName;
+  if (job.option.name === oldName) job.option.name = newName;
+  job.file = target;
+}
 const BINARY_EXT = /\.(gz|tgz|zip|rar|7z|tar|bz2|xz|sql|csv|json|xml|exe|msi|dmg|iso|pkg|pdf|docx?|xlsx?|pptx?|mp4|mkv|mov|avi|webm|mp3|wav|flac|m4a|aac|jpe?g|png|gif|webp|psd|ai|prproj|aep|mogrt|ttf|otf|apk|bin|bak|dump)$/i;
 const ext = (name) => (String(name || '').match(/\.([a-z0-9]{1,5})$/i) || [, ''])[1].toLowerCase();
 
@@ -1232,7 +1344,7 @@ async function expectHeaders(job) {
   const controller = new AbortController();
   let res;
   try {
-    res = await fetch(job.url, { headers: { 'User-Agent': BROWSER_UA, ...(job.option.referer ? { Referer: job.option.referer } : {}), ...(job.option.cookie ? { Cookie: job.option.cookie } : {}) }, signal: controller.signal, redirect: 'follow' });
+    res = await fetch(job.url, { headers: { 'User-Agent': BROWSER_UA, ...(job.option.referer ? { Referer: job.option.referer } : {}), ...(job.option.cookie ? { Cookie: job.option.cookie } : {}), ...(await authHeaders(job.url)) }, signal: controller.signal, redirect: 'follow' });
   } catch { return; } // the real download reports network problems with their own codes
   finally { setTimeout(() => controller.abort(), 0); }
   const type = String(res.headers.get('content-type') || '').toLowerCase();
@@ -1256,6 +1368,7 @@ async function downloadFile(job) {
     await expectHeaders(job);
     await downloadFileOnce(job);
     check('refused');
+    fixImageExt(job);
     verifySavedFile(job);
   } catch (e) {
     const fallback = job.option.fallbackUrl;
@@ -1265,6 +1378,7 @@ async function downloadFile(job) {
     job.extra = 'smaller copy: the full size was refused';
     await downloadFileOnce(job);
     check('unavailable');
+    fixImageExt(job);
   }
 }
 
@@ -1281,7 +1395,25 @@ function layoutArgs(job) {
   const big = !job.size || job.size >= BIG_FILE;
   return [`--max-connection-per-server=${n}`, `--split=${n}`, big ? '--min-split-size=8M' : '--min-split-size=1M', ...(big ? ['--stream-piece-selector=inorder'] : [])];
 }
-const partBytes = (dir) => { try { return fs.readdirSync(dir).filter((n) => !n.endsWith('.aria2')).reduce((s, n) => s + fs.statSync(path.join(dir, n)).size, 0); } catch { return 0; } };
+// aria2 saves its control file as "<name>.aria2__temp" and renames it to "<name>.aria2". Given its links on stdin
+// (--input-file=-, a site login), the rename never happens on Windows: the next run found no control file and
+// "continued" the file as one stream, leaving a hole of zeros (seen in tests). So after every run, and before the
+// next, a lone __temp becomes the control file; one beside a real control file, or left after the file finished,
+// is removed.
+function settleControlFiles(dir) {
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return; }
+  for (const n of names.filter((x) => x.endsWith('.aria2__temp'))) {
+    const tmp = path.join(dir, n);
+    const real = path.join(dir, n.slice(0, -'__temp'.length));
+    const data = real.slice(0, -'.aria2'.length);
+    try {
+      if (!fs.existsSync(real) && fs.existsSync(data)) fs.renameSync(tmp, real);
+      else fs.rmSync(tmp, { force: true });
+    } catch { /* still open: the next settle takes it */ }
+  }
+}
+const partBytes = (dir) => { try { return fs.readdirSync(dir).filter((n) => !/\.aria2(__temp)?$/.test(n)).reduce((s, n) => s + fs.statSync(path.join(dir, n)).size, 0); } catch { return 0; } };
 
 async function downloadFileOnce(job, opts = {}) {
   const { option } = job;
@@ -1304,19 +1436,36 @@ async function downloadFileOnce(job, opts = {}) {
     ...(queueCfg.proxy ? [`--all-proxy=${queueCfg.proxy}`] : []),
     ...(cookieState.count && fs.existsSync(BROWSER_COOKIES) ? ['--load-cookies', BROWSER_COOKIES] : []),
   ];
-  if (option.name) args.push('--out', option.name);
   if (speedLimitOf(job)) args.push(`--max-download-limit=${speedLimitOf(job)}K`);
   if (option.referer) args.push('--referer', option.referer);
   if (option.cookie) args.push(`--header=Cookie: ${option.cookie}`);
-  args.push('--', job.url);
+  // A saved site login goes to aria2 on stdin (an input file read from "-"), never in its command line. Mirrors are
+  // more links to the same download, so its connections spread over them; with a login, only mirrors that use the
+  // same login are given (aria2 sends one user and password to every link of a download).
+  const creds = await logins.credentials(job.url).catch(() => null);
+  const mirrors = [];
+  for (const m of job.mirrors || []) {
+    const c = await logins.credentials(m).catch(() => null);
+    if ((c ? c.id : '') === (creds ? creds.id : '') && (!option.cookie || sameHost(job.url, m))) mirrors.push(m);
+  }
+  let input;
+  if (creds) {
+    args.push('--input-file=-');
+    input = `${[job.url, ...mirrors].join('\t')}\n${option.name ? ` out=${option.name}\n` : ''} http-user=${creds.user}\n http-passwd=${creds.password}\n`;
+  } else {
+    if (option.name) args.push('--out', option.name);
+    args.push('--', job.url, ...mirrors);
+  }
   job.stage = 'download';
   job.simple = null;
   job.connections = 0;
   job.lineAt = 0;
   let httpStatus = 0;
+  settleControlFiles(dir);
   // Finished while its Save-as window was still open (see startEarly): only the move is left.
   if (!job.earlyDone) try {
     await runTool(job, ARIA2, args, {
+      input,
       onLine: (line) => {
         job.lineAt = Date.now();
         const st = /status=(\d{3})|errorCode=3\b/.exec(line);
@@ -1332,20 +1481,23 @@ async function downloadFileOnce(job, opts = {}) {
       },
     });
   } catch (e) {
+    settleControlFiles(dir);
     if (e.code === 'unknown' || !e.code) e.code = ARIA2_ERRORS[e.exitCode] || 'network';
     if (job.cancelled || opts.early || ['disk', 'login', 'refused', 'method'].includes(e.code)) throw e;
     // A file host's link that dies after bytes were written has expired: the parts stay for a fresh link (K7),
     // instead of the plain-request retry below, which would start over.
     if ([403, 404, 410].includes(httpStatus) && partBytes(dir) > 0) throw Object.assign(new Error(`The link expired (HTTP ${httpStatus}). Paste a fresh link to continue from where it stopped.`), { code: 'expired' });
-    // The plain request below starts the file over: never when a lost connection left parts worth keeping.
-    if ((e.code === 'network' || e.code === 'ratelimit') && partBytes(dir) > 1024 * 1024) throw e;
+    // The plain request below starts the file over: never when a lost connection left parts (aria2 wrote bytes, so
+    // the site does not refuse it). The job then waits for the network and continues from them (3.16: any parts).
+    if ((e.code === 'network' || e.code === 'ratelimit') && partBytes(dir) > 0) throw e;
     // Some hosts refuse aria2's ranged, multi-connection requests, or answer 404 to a request without the right
     // Referer; a plain single request with the Referer variants usually works. If it fails the same way, say so.
     try { await simpleDownload(job, dir); } catch (e2) { throw e2.code === 'network' && e.code === 'unavailable' ? e : e2; }
   }
+  settleControlFiles(dir);
   if (opts.early) { job.earlyDone = true; job.speed = 0; job.eta = 0; return; }
   job.earlyDone = false;
-  const name = fs.readdirSync(dir).find((n) => !n.endsWith('.aria2'));
+  const name = fs.readdirSync(dir).find((n) => !/\.aria2(__temp)?$/.test(n));
   if (!name) throw Object.assign(new Error('no file'), { code: 'unavailable' });
   job.title = name;
   job.file = freeName(job.out, name, job.force);
@@ -1482,7 +1634,12 @@ function pump() {
   for (const q of allQueues()) {
     if (q.running && q.startedSome && ![...jobs.values()].some((j) => j.later && qid(queueOf(j.queue)) === qid(q) && ['queued', 'running', 'asking'].includes(j.status))) {
       Object.assign(q, { running: false, startedSome: false, finishedAt: Date.now() });
+      // 3.16: what this run did, kept on the queue and in the history list.
+      const run = q.run || { done: [], failed: [] };
+      q.report = { queue: qid(q), name: (q === queueCfg ? queueCfg.name : q.name) || (q === queueCfg ? 'Main queue' : 'Queue'), at: q.finishedAt, done: run.done, failed: run.failed, drives: drives().map((d) => ({ drive: d.drive, free: d.free, total: d.total })) };
+      q.run = null;
       saveQueueCfg();
+      try { addReportToHistory(q.report); } catch { /* disk */ }
     }
   }
   pruneJobs();
@@ -1634,6 +1791,12 @@ async function afterDownload(job) {
     if (job.scan === 'infected') job.extra = 'Windows Defender found a threat and quarantined the file.';
   }
   if (job.verify === 'bad' || job.scan === 'infected' || !fs.existsSync(job.file)) return;
+  // A damaged archive is reported, and not extracted.
+  if (queueArchiveTest(job.file)) {
+    await archiveFinished(job.file);
+    if (job.archive && job.archive.state === 'bad') return;
+  }
+  if (!job.file || !fs.existsSync(job.file)) return;
   if (!extractOn(categoryOf(path.basename(job.file), job.option.kind))) return;
   let x;
   try { x = mod('extract'); } catch { return; }
@@ -1646,14 +1809,72 @@ async function afterDownload(job) {
   }
 }
 
+/* ---------- archive test after download (3.16) ---------- */
+// One at a time, at the lowest priority, and never while a game runs or while a download writes to the same drive:
+// a test that has to give way stops and starts again from the beginning later.
+const archiveQueue = []; // files waiting
+let archiveRun = null; // { file, handle, stopped }
+const archiveWaiters = new Map(); // file -> [resolve]
+const ARCHIVE_FINAL = ['ok', 'bad', 'skipped'];
+function setArchive(file, state, detail = '') {
+  const a = { state, detail: String(detail || '').slice(0, 300) };
+  for (const j of jobs.values()) if (j.file === file) j.archive = a;
+  const h = history.find((x) => !isReport(x) && x.file === file);
+  if (h && (!h.archive || h.archive.state !== a.state || h.archive.detail !== a.detail)) { h.archive = a; try { saveHistory(); } catch { /* disk */ } }
+  if (ARCHIVE_FINAL.includes(state)) { for (const r of archiveWaiters.get(file) || []) r(a); archiveWaiters.delete(file); }
+}
+const archiveFinished = (file) => new Promise((resolve) => { archiveWaiters.set(file, [...(archiveWaiters.get(file) || []), resolve]); });
+// Queues a finished file for the test. False when it is not an archive or the test is switched off.
+function queueArchiveTest(file) {
+  if (!file || queueCfg.archiveTest === false || !mod('archive').isTestable(file)) return false;
+  if (!archiveQueue.includes(file) && !(archiveRun && archiveRun.file === file)) archiveQueue.push(file);
+  setArchive(file, 'waiting', '');
+  archiveTick();
+  return true;
+}
+// Why a test may not run now ('' = it may).
+function archiveBlocker(file) {
+  if (gamingActive()) return 'a game is running';
+  const drive = driveOf(file).toUpperCase();
+  const writing = [...jobs.values()].some((j) => j.status === 'running' && !stopping(j) && [j.partialDir, j.tmp, j.out].filter(Boolean).some((p) => driveOf(p).toUpperCase() === drive));
+  return writing ? `a download is writing to ${drive}` : '';
+}
+function lowPriority(proc) { try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_LOW); } catch { /* best effort */ } }
+function archiveTick() {
+  if (archiveRun) {
+    const why = archiveBlocker(archiveRun.file);
+    if (why && !archiveRun.stopped) { archiveRun.stopped = why; archiveRun.handle.kill(); }
+    return;
+  }
+  while (archiveQueue.length) {
+    const file = archiveQueue[0];
+    if (!fs.existsSync(file)) { archiveQueue.shift(); setArchive(file, 'skipped', 'the file is not there any more'); continue; }
+    if (queueCfg.archiveTest === false) { archiveQueue.shift(); setArchive(file, 'skipped', 'archive test is switched off'); continue; }
+    const why = archiveBlocker(file);
+    if (why) { setArchive(file, 'waiting', `waiting: ${why}`); return; }
+    archiveQueue.shift();
+    const handle = mod('archive').test(file, { force: process.env.KD_TEST_ARCHIVE_TOOL || '', onSpawn: lowPriority });
+    const run = { file, handle, stopped: '' };
+    archiveRun = run;
+    setArchive(file, 'running', '');
+    handle.promise.then((r) => {
+      archiveRun = null;
+      if (run.stopped || r.state === 'stopped') { archiveQueue.unshift(file); setArchive(file, 'waiting', `waiting: ${run.stopped || 'stopped'}`); } else setArchive(file, r.state, r.detail);
+      setTimeout(archiveTick, 0);
+    }, () => { archiveRun = null; setArchive(file, 'skipped', 'the test could not run'); setTimeout(archiveTick, 0); });
+    return;
+  }
+}
+setInterval(archiveTick, 2000).unref();
+
 let orderSeq = 0;
 function queueState() {
   const { maxParallel, speedLimit, running, categories, finishedAt, proxy } = queueCfg;
   const count = (q, st) => [...jobs.values()].filter((j) => qid(queueOf(j.queue)) === qid(q) && st(j)).length;
   const queues = allQueues().map((q) => ({ id: qid(q), name: q === queueCfg ? queueCfg.name : q.name, main: q === queueCfg, maxParallel: q.maxParallel, running: q.running, finishedAt: q.finishedAt || 0, schedule: q.schedule,
-    waiting: count(q, (j) => j.later && j.status === 'queued'), active: count(q, (j) => j.status === 'running') }));
+    waiting: count(q, (j) => j.later && j.status === 'queued'), active: count(q, (j) => j.status === 'running'), report: q.report || null }));
   const { speedRules, gaming, scanAfter, extract } = queueCfg;
-  return { maxParallel, speedLimit, running, categories, finishedAt, proxy, connections: queueCfg.connections, waiting: queues[0].waiting, queues, speedRules, gaming, scanAfter, extract, effectiveLimit: effectiveLimit(), gamingActive: gamingActive() };
+  return { maxParallel, speedLimit, running, categories, finishedAt, proxy, connections: queueCfg.connections, waiting: queues[0].waiting, queues, speedRules, gaming, scanAfter, extract, archiveTest: queueCfg.archiveTest !== false, effectiveLimit: effectiveLimit(), gamingActive: gamingActive() };
 }
 function pruneJobs() {
   const finished = [...jobs.values()].filter((j) => !['queued', 'running', 'asking', 'paused'].includes(j.status));
@@ -1664,6 +1885,7 @@ async function startJob(job) {
   job.status = 'running';
   job.startedAt = Date.now();
   job.stage = 'prepare';
+  job.netDown = false;
   try {
     fs.mkdirSync(job.out, { recursive: true });
     fs.mkdirSync(job.tmp, { recursive: true });
@@ -1707,7 +1929,7 @@ async function startJob(job) {
       if (e.code === 'network' && !job.netSince) job.netSince = Date.now();
       const delay = e.code === 'network' ? NET_DELAYS[Math.min(job.attempts, NET_DELAYS.length) - 1] : RETRY_DELAYS[job.attempts - 1];
       const of = e.code === 'network' ? '' : ` of ${RETRY_DELAYS.length}`;
-      Object.assign(job, { status: 'queued', stage: 'retry', percent: job.option.kind === 'file' ? job.percent : 0, speed: 0, eta: 0, proc: null, file: '', notBefore: Date.now() + delay, extra: `retry ${job.attempts}${of} in ${delay / 1000}s (${e.message.slice(0, 80)})` });
+      Object.assign(job, { status: 'queued', stage: 'retry', percent: job.option.kind === 'file' ? job.percent : 0, speed: 0, eta: 0, proc: null, file: '', notBefore: Date.now() + delay, extra: `retry ${job.attempts}${of} in ${delay / 1000}s (${mask(e.message).slice(0, 80)})` });
       setTimeout(pump, delay + 100);
       saveQueue();
       return;
@@ -1731,7 +1953,7 @@ async function startJob(job) {
       job.status = 'cancelled';
     } else {
       job.status = 'error';
-      job.error = e.message;
+      job.error = mask(e.message);
       job.errorCode = e.code || 'unknown';
       job.space = e.space || null;
       // A file that stopped for space opens its window by itself, with the drives and a folder picker.
@@ -1747,6 +1969,11 @@ async function startJob(job) {
     if (job.status === 'cancelled') removePartial(job.partialDir);
     else if (job.status === 'error' || job.status === 'paused') rememberUnfinished(job);
     else forgetUnfinished(job.partialDir);
+  }
+  // A queue's run remembers what it finished and what failed, for its report.
+  if (job.later && ['done', 'error'].includes(job.status)) {
+    const q = queueOf(job.queue);
+    if (q.run) { if (job.status === 'done') q.run.done.push({ title: job.title, file: job.file }); else q.run.failed.push({ title: job.title, error: job.error }); }
   }
   if (job.removeWhenStopped && job.status !== 'queued') jobs.delete(job.id);
   job.removeWhenStopped = false;
@@ -1952,10 +2179,10 @@ async function stopEarly(job) {
 async function moveParts(job, from, to) {
   if (!from || !fs.existsSync(from)) return;
   const names = fs.readdirSync(from);
-  const data = names.find((n) => !n.endsWith('.aria2'));
+  const data = names.find((n) => !/\.aria2(__temp)?$/.test(n));
   const name = job.option.name || data;
   if (from === to && data === name) return;
-  if (from !== to && fs.existsSync(to) && fs.readdirSync(to).some((n) => !n.endsWith('.aria2'))) { removePartial(from); return; }
+  if (from !== to && fs.existsSync(to) && fs.readdirSync(to).some((n) => !/\.aria2(__temp)?$/.test(n))) { removePartial(from); return; }
   await fs.promises.mkdir(to, { recursive: true });
   for (const n of names) {
     const target = path.join(to, data && n === data ? name : data && n === `${data}.aria2` ? `${name}.aria2` : n);
@@ -2019,6 +2246,8 @@ function moveInQueue(job, dir) {
 function startQueue(id) {
   const q = queueOf(id); const k = qid(q);
   const inQ = (j) => qid(queueOf(j.queue)) === k;
+  // A new run starts its report (an already running queue keeps the one it has).
+  if (!q.running || !q.run) q.run = { done: [], failed: [] };
   q.running = true; q.startedSome = false;
   // Items the queue paused when it was stopped go on again.
   for (const j of jobs.values()) if (inQ(j) && (j.status === 'paused' || pausingNow(j)) && j.queuePaused) resumeJob(j, { keepLater: true });
@@ -2138,6 +2367,144 @@ function writeBrowserCookies(cookies) {
 }
 
 process.on('exit', () => { try { fs.rmSync(BROWSER_COOKIES, { force: true }); } catch { /* gone */ } });
+
+/* ---------- the network comes back, the PC wakes up (3.16) ---------- */
+
+// Can this host be reached? A DNS lookup and a TCP connect, 3 s in all.
+function probeHost(host, port) {
+  return new Promise((resolve) => {
+    let over = false;
+    let sock = null;
+    const done = (ok) => { if (over) return; over = true; clearTimeout(timer); if (sock) sock.destroy(); resolve(ok); };
+    const timer = setTimeout(() => done(false), 3000);
+    dns.lookup(host, (err, address) => {
+      if (err || over) return done(false);
+      sock = net.connect({ host: address, port });
+      sock.once('connect', () => done(true));
+      sock.once('error', () => done(false));
+    });
+  });
+}
+// Where a waiting job connects first: the proxy when one is set, otherwise the file's own host.
+function probeTarget(j) {
+  try {
+    const u = new URL(queueCfg.proxy || j.url);
+    return { host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port) || (u.protocol === 'https:' ? 443 : u.protocol.startsWith('socks') ? 1080 : 80) };
+  } catch { return null; }
+}
+// Downloads waiting for a lost connection are probed every 5 s. One whose host did not answer before and answers
+// now starts at once (a host that always answered keeps its normal wait: the problem is elsewhere).
+const probing = new Set();
+function probeWaiting() {
+  const now = Date.now();
+  const groups = new Map();
+  for (const j of jobs.values()) {
+    if (j.status !== 'queued' || j.stage !== 'retry' || !j.netSince || !(j.notBefore > now)) continue;
+    const t = probeTarget(j);
+    if (!t) continue;
+    const key = `${t.host}:${t.port}`;
+    if (!groups.has(key)) groups.set(key, { ...t, list: [] });
+    groups.get(key).list.push(j);
+  }
+  for (const [key, g] of groups) {
+    if (probing.has(key)) continue;
+    probing.add(key);
+    probeHost(g.host, g.port).then((ok) => {
+      probing.delete(key);
+      let woke = 0;
+      for (const j of g.list) {
+        if (!ok) { j.netDown = true; continue; }
+        if (j.netDown && j.status === 'queued' && j.stage === 'retry') { j.netDown = false; j.notBefore = 0; j.extra = 'the connection is back'; woke += 1; }
+      }
+      if (woke) pump();
+    });
+  }
+}
+// The PC woke up (the app says so, or this process notices its clock jumped): waiting downloads try now, and running
+// ones whose connections may have died with the sleep restart from their parts.
+function wakeUp() {
+  let woke = 0;
+  let restarted = 0;
+  for (const j of jobs.values()) {
+    if (j.status === 'queued' && j.stage === 'retry' && j.notBefore > Date.now()) { j.notBefore = 0; woke += 1; }
+    if (j.status === 'running' && j.option.kind === 'file' && j.stage === 'download' && j.proc && !j.simple && !j.cancelled && Date.now() - (j.startedAt || 0) > 10000) {
+      j.requeue = true; j.cancelled = true; killTree(j.proc); restarted += 1;
+    }
+  }
+  pump();
+  return { woke, restarted };
+}
+let lastTick = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  // Timers do not run while Windows sleeps: a tick 30 s late means the PC was asleep.
+  if (now - lastTick > 30000) wakeUp();
+  lastTick = now;
+  probeWaiting();
+}, 5000).unref();
+
+/* ---------- moving a finished download to another folder or drive (3.16) ---------- */
+
+// The same drive: renamed at once. Another drive: copied in the background (streams, the helper never blocks),
+// sizes compared, then the original deleted. owners (a history entry and/or a job) show `moving` meanwhile, and
+// get the new path, or `moveError` (the original stays).
+function startMove(owners, dirIn) {
+  const file = owners[0].file;
+  if (!file || !fs.existsSync(file)) return { http: 409, error: 'The file is not there any more.' };
+  if (owners.some((o) => o.moving)) return { http: 409, error: 'This file is being moved already.' };
+  if (archiveRun && archiveRun.file === file) return { http: 409, error: 'The archive test is reading this file; try again when it is done.' };
+  if (typeof dirIn !== 'string' || !path.isAbsolute(dirIn)) return { http: 400, error: 'Give an absolute folder.' };
+  const dir = path.resolve(dirIn);
+  const to = path.join(dir, path.basename(file));
+  if (to.toLowerCase() === path.resolve(file).toLowerCase()) return { http: 409, error: 'The file is in that folder already.' };
+  if (fs.existsSync(to)) return { http: 409, error: 'exists', file: to };
+  const size = fs.statSync(file).size;
+  const sameDrive = driveOf(dir).toUpperCase() === driveOf(file).toUpperCase() && process.env.KD_TEST_MOVE_COPY !== '1';
+  const free = freeBytes(dir);
+  if (!sameDrive && free !== null && free < size + MIN_FREE) return { http: 409, error: 'space', need: size, free };
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { return { http: 409, error: `The folder cannot be made: ${e.message}` }; }
+  for (const o of owners) { o.moving = { percent: 0, to }; delete o.moveError; }
+  (async () => {
+    let made = false;
+    try {
+      if (sameDrive) await fs.promises.rename(file, to);
+      else {
+        let copied = 0;
+        const rs = fs.createReadStream(file);
+        const ws = fs.createWriteStream(to, { flags: 'wx' });
+        ws.once('open', () => { made = true; });
+        rs.on('data', (d) => { copied += d.length; const p = size ? Math.min(99, Math.floor((copied / size) * 100)) : 99; for (const o of owners) if (o.moving) o.moving.percent = p; });
+        await pipeline(rs, ws);
+        const [a, b] = await Promise.all([fs.promises.stat(file), fs.promises.stat(to)]);
+        if (a.size !== size || b.size !== size) throw new Error('The copy is not the same size as the original.');
+        await fs.promises.unlink(file);
+      }
+      for (const o of owners) { o.file = to; delete o.moving; }
+      const i = archiveQueue.indexOf(file);
+      if (i >= 0) archiveQueue[i] = to;
+      if (archiveWaiters.has(file)) { archiveWaiters.set(to, archiveWaiters.get(file)); archiveWaiters.delete(file); }
+    } catch (e) {
+      if (made) await fs.promises.rm(to, { force: true }).catch(() => {});
+      for (const o of owners) { delete o.moving; o.moveError = `${String(e.message || e).slice(0, 200)} The file stays where it was.`; }
+    }
+    try { saveHistory(); } catch { /* disk */ }
+  })();
+  return { http: 200, moving: { percent: 0, to } };
+}
+
+// Extra links to the same file (mirrors): http(s), not this PC, not the main link, each once, at most 8.
+const MAX_MIRRORS = 8;
+// The request options for a mirror: the first link's cookie and referer go only to a mirror on the same host.
+const sameHost = (a, b) => { try { return new URL(a).hostname.toLowerCase() === new URL(b).hostname.toLowerCase(); } catch { return false; } };
+const mirrorOption = (option, main, mirror) => (sameHost(main, mirror) ? option : { ...option, cookie: undefined, referer: undefined });
+function cleanMirrors(list, main) {
+  const out = [];
+  for (const m of Array.isArray(list) ? list : []) {
+    const u = validUrl(m);
+    if (u && !LOCAL_URL.test(u) && u !== main && !out.includes(u)) out.push(u);
+  }
+  return out.slice(0, MAX_MIRRORS);
+}
 
 /* ---------- http ---------- */
 
@@ -2312,6 +2679,17 @@ async function route(req, res) {
     }
   }
   if (req.method === 'GET' && pathname === '/disk') return send(res, 200, { drives: drives(), out: { path: OUT, drive: driveOf(OUT), free: freeBytes(OUT) }, cache: { path: CACHE, drive: driveOf(CACHE), free: freeBytes(CACHE) } });
+  // Disk advice (3.16): is the target a hard disk or too full, and which SSD has room. ?size=<bytes>&dir=<folder>
+  if (req.method === 'GET' && pathname === '/disk/advice') {
+    const sp = new URL(req.url, `http://${HOST}:${PORT}`).searchParams;
+    const size = Math.max(0, Math.floor(Number(sp.get('size')) || 0));
+    const dir = sp.get('dir') && path.isAbsolute(sp.get('dir')) ? path.resolve(sp.get('dir')) : OUT;
+    // Only right after start, while the drive kinds are still being read: wait for them a little.
+    if (!Object.keys(driveKinds).length && driveKindsLoading) await Promise.race([driveKindsLoading, new Promise((r) => setTimeout(r, 3000))]);
+    return send(res, 200, diskAdvice(size, dir));
+  }
+  // Site logins (3.16): the passwords never leave the helper.
+  if (req.method === 'GET' && pathname === '/logins') return send(res, 200, { logins: logins.list() });
   if (req.method === 'GET' && pathname === '/update') return send(res, 200, updateState);
   if (req.method === 'GET' && pathname === '/gpu') {
     const nv = nvidiaInfo();
@@ -2340,7 +2718,8 @@ async function route(req, res) {
     return send(res, 200, { keys: masked });
   }
   if (req.method === 'GET' && pathname === '/history') {
-    return send(res, 200, { entries: history.map((h) => ({ ...h, file: wantsPaths(req) ? h.file : undefined, exists: fs.existsSync(h.file) })) });
+    // Queue reports (kind 'report') have no file. A move in progress shows its percent (and its target with paths).
+    return send(res, 200, { entries: history.map((h) => ({ ...h, file: wantsPaths(req) ? h.file : undefined, exists: Boolean(h.file) && fs.existsSync(h.file), ...(h.moving && !wantsPaths(req) ? { moving: { percent: h.moving.percent } } : {}) })) });
   }
 
   if (req.method !== 'POST') return send(res, 404, { error: 'not found' });
@@ -2427,6 +2806,20 @@ async function route(req, res) {
     }
     const existing = extra.force ? null : findDownloaded(String(extra.videoId || ''), String(extra.key || ''));
     if (existing) return send(res, 409, { error: 'already downloaded', duplicate: { id: existing.id, title: existing.title, label: existing.label } });
+    // Mirrors (3.16): more links to the same file. Each is kept only when its size is the size of the first link.
+    let mirrors = [];
+    const mirrorsRefused = [];
+    let mainSize = 0;
+    if (body.mirrors !== undefined) {
+      if (!Array.isArray(body.mirrors) || body.mirrors.length > MAX_MIRRORS) return send(res, 400, { error: `mirrors: a list of at most ${MAX_MIRRORS} links.` });
+      if (option.kind !== 'file' && body.mirrors.length) return send(res, 400, { error: 'Mirrors are for plain files only.' });
+      const wanted = cleanMirrors(body.mirrors, url);
+      if (wanted.length) {
+        const [first, ...sizes] = await Promise.all([sizeOf(url, option).catch(() => 0), ...wanted.map((m) => sizeOf(m, mirrorOption(option, url, m)).catch(() => 0))]);
+        mainSize = first;
+        wanted.forEach((m, i) => { if (first && sizes[i] === first) mirrors.push(m); else mirrorsRefused.push({ url: m, error: 'size', size: sizes[i] }); });
+      }
+    }
     // Started by the user in the browser (not Claude, not a playlist): ask where to save it, if that is switched on.
     // Any request from the browser extension counts, whatever its version: Chrome keeps running an unpacked
     // extension's old code until it is reloaded, and old copies did not say "ask".
@@ -2440,10 +2833,13 @@ async function route(req, res) {
     }
     // later: straight into the queue (it starts with Start queue), like a download manager's "Download later".
     const later = body.later === true || (typeof body.queue === 'string' && body.queue !== '');
-    const job = createJob(url, body.title, option, { ...extra, hold: ask || later });
-    if (later) { job.later = true; job.queue = qid(queueOf(body.queue)); if (!ask) { job.status = 'queued'; pump(); } }
+    // Mirrors must be on the job before it can start: it is held while they are set.
+    const job = createJob(url, body.title, option, { ...extra, hold: ask || later || mirrors.length > 0 });
+    if (mirrors.length) { job.mirrors = mirrors; if (mainSize) job.size = mainSize; }
+    if (later) { job.later = true; job.queue = qid(queueOf(body.queue)); }
+    if (!ask && job.status === 'asking') { job.status = 'queued'; pump(); }
     if (ask) askWhere(job);
-    return send(res, 200, publicJob(job, wantsPaths(req)));
+    return send(res, 200, { ...publicJob(job, wantsPaths(req)), ...(mirrorsRefused.length ? { mirrorsRefused } : {}) });
   }
   // Unfinished downloads: list, resume (same folder, so the parts already on disk are reused), delete.
   if (pathname === '/unfinished/resume' || pathname === '/unfinished/delete') {
@@ -2455,6 +2851,16 @@ async function route(req, res) {
     const job = createJob(entry.url, entry.title, validOption(entry.option), { base: entry.out });
     job.extra = 'resumed: continues from where it stopped';
     return send(res, 200, publicJob(job, wantsPaths(req)));
+  }
+  if (pathname === '/logins/add') {
+    try {
+      const added = await logins.add({ host: body.host, user: body.user, password: body.password });
+      return send(res, 200, { added, logins: logins.list() });
+    } catch (e) { return send(res, e.http || 500, { error: mask(e.message) }); }
+  }
+  if (pathname === '/logins/delete') {
+    if (!logins.remove(String(body.id || ''))) return send(res, 404, { error: 'no such login' });
+    return send(res, 200, { logins: logins.list() });
   }
   if (pathname === '/keys') {
     const keys = images.loadKeys(KEYS_FILE);
@@ -2626,10 +3032,18 @@ async function route(req, res) {
     return send(res, 200, updateState);
   }
 
-  const hm = pathname.match(/^\/history\/([a-f0-9]{12})\/(reveal|remove)$/);
+  const hm = pathname.match(/^\/history\/([a-f0-9]{12})\/(reveal|remove|move)$/);
   if (hm) {
     const at = history.findIndex((h) => h.id === hm[1]);
     if (at < 0) return send(res, 404, { error: 'no such entry' });
+    // A finished download to another folder or drive (3.16); a job showing the same file follows it.
+    if (hm[2] === 'move') {
+      const h = history[at];
+      if (isReport(h) || !h.file) return send(res, 409, { error: 'This entry has no file.' });
+      const r = startMove([h, ...[...jobs.values()].filter((j) => j.status === 'done' && j.file === h.file)], body.dir);
+      const { http: code, ...rest } = r;
+      return send(res, code, code === 200 ? { ok: true, ...rest } : rest);
+    }
     if (hm[2] === 'reveal') reveal(history[at].file);
     if (hm[2] === 'remove') {
       history.splice(at, 1);
@@ -2661,6 +3075,7 @@ async function route(req, res) {
       gamingChanged(wasHolding);
     }
     if (typeof body.scanAfter === 'boolean') queueCfg.scanAfter = body.scanAfter;
+    if (typeof body.archiveTest === 'boolean') queueCfg.archiveTest = body.archiveTest;
     if (body.extract && typeof body.extract === 'object') queueCfg.extract = cleanExtract({ cats: { ...queueCfg.extract.cats, ...(body.extract.cats || {}) }, deleteAfter: body.extract.deleteAfter === undefined ? queueCfg.extract.deleteAfter : body.extract.deleteAfter });
     saveQueueCfg();
     if (limitChanged) reapplyLimits();
@@ -2669,12 +3084,8 @@ async function route(req, res) {
     return send(res, 200, queueState());
   }
   // The PC woke up: downloads waiting to retry a lost connection try now.
-  if (pathname === '/queue/wake') {
-    let n = 0;
-    for (const j of jobs.values()) if (j.status === 'queued' && j.stage === 'retry' && j.notBefore > Date.now()) { j.notBefore = 0; n += 1; }
-    pump();
-    return send(res, 200, { woke: n });
-  }
+  // 3.16: running files restart from their parts too (their connections may have died with the sleep).
+  if (pathname === '/queue/wake') return send(res, 200, wakeUp());
   // The app saw a fullscreen game start or end (K10).
   if (pathname === '/queue/gaming') { setGaming(body.active === true); return send(res, 200, queueState()); }
   if (pathname === '/queue/start') { startQueue(body.queue); return send(res, 200, queueState()); }
@@ -2714,6 +3125,37 @@ async function route(req, res) {
     pump();
     return send(res, 200, queueState());
   }
+  // A mirror for a download (3.16): another link to the same file, accepted when its size is the same.
+  const mm = pathname.match(/^\/jobs\/([a-f0-9]{12})\/mirrors$/);
+  if (mm) {
+    const job = jobs.get(mm[1]);
+    if (!job) return send(res, 404, { error: 'no such job' });
+    const [url] = cleanMirrors([body.url], job.url);
+    if (!url) return send(res, 400, { error: 'invalid url' });
+    if (job.option.kind !== 'file' || !['queued', 'running', 'paused', 'error', 'asking'].includes(job.status)) return send(res, 409, { error: 'This download cannot take a mirror now.' });
+    job.mirrors = job.mirrors || [];
+    if (job.mirrors.includes(url)) return send(res, 200, { job: publicJob(job, wantsPaths(req)) });
+    if (job.mirrors.length >= MAX_MIRRORS) return send(res, 409, { error: `At most ${MAX_MIRRORS} mirrors.` });
+    const want = job.size || job.total || await sizeOf(job.url, job.option).catch(() => 0);
+    const size = await sizeOf(url, mirrorOption(job.option, job.url, url)).catch(() => 0);
+    if (!want || size !== want) return send(res, 409, { error: 'size', size });
+    if (!job.size) job.size = want;
+    job.mirrors.push(url);
+    // A running download takes it at once: aria2 stops and continues from its parts with every link.
+    if (job.status === 'running' && job.proc && job.stage === 'download' && !job.simple && !job.cancelled) { job.requeue = true; job.cancelled = true; killTree(job.proc); }
+    saveQueue();
+    return send(res, 200, { job: publicJob(job, wantsPaths(req)) });
+  }
+  // A finished download that is still in the list, to another folder or drive (3.16); its history entry follows.
+  const mt = pathname.match(/^\/jobs\/([a-f0-9]{12})\/moveto$/);
+  if (mt) {
+    const job = jobs.get(mt[1]);
+    if (!job) return send(res, 404, { error: 'no such job' });
+    if (job.status !== 'done' || !job.file) return send(res, 409, { error: 'Only a finished download can be moved.' });
+    const r = startMove([job, ...history.filter((h) => !isReport(h) && h.file === job.file)], body.dir);
+    const { http: code, ...rest } = r;
+    return send(res, code, code === 200 ? { ok: true, ...rest } : rest);
+  }
   // A fresh link for a stopped file (K7): the same size means the same file, so it continues from its parts.
   const um = pathname.match(/^\/jobs\/([a-f0-9]{12})\/url$/);
   if (um) {
@@ -2735,7 +3177,7 @@ async function route(req, res) {
     // The parts keep the name and folder of the first link; aria2 needs the same file name to continue them.
     if (had) {
       job.partUrl = job.partUrl || job.url;
-      if (!job.option.name) { const n = fs.readdirSync(dir).find((x) => !x.endsWith('.aria2')); if (n) job.option.name = n; }
+      if (!job.option.name) { const n = fs.readdirSync(dir).find((x) => !/\.aria2(__temp)?$/.test(x)); if (n) job.option.name = n; }
     }
     job.url = url;
     if (size) job.size = size;
@@ -2869,6 +3311,10 @@ server.listen(PORT, HOST, () => {
   console.log(`Listening on http://${HOST}:${PORT}`);
   console.log(`Saving to:   ${OUT}`);
   applyLimit();
+  // What each drive is (SSD / hard disk, bus), in the background.
+  loadDriveKinds();
+  // Archive tests that were waiting or running when the helper stopped start again.
+  for (const h of history) if (!isReport(h) && h.file && h.archive && ['waiting', 'running'].includes(h.archive.state) && fs.existsSync(h.file)) queueArchiveTest(h.file);
   const resumed = restoreQueue();
   if (resumed) console.log(`Resumed ${resumed} unfinished download(s).`);
   // Unfinished downloads nobody resumed are cleared after KEEP_DAYS (and older versions' leftovers get listed).

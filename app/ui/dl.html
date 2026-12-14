@@ -34,6 +34,7 @@
   <div id="drives" class="drives"></div>
   <div id="space" class="note"></div>
   <div id="early" class="note ok" hidden></div>
+  <div id="advice" class="note advice" hidden><span id="advice-text"></span> <button id="advice-use" class="link" type="button"></button></div>
   <div id="dup" class="dup" hidden>
     <div class="note err" data-t="dupText"></div>
     <div class="row small-gap">
@@ -54,6 +55,10 @@
     </div>
     <div id="ck-note" class="note small-note muted" data-t="ckHelp"></div>
   </details>
+  <div id="silent-row" class="row small silent" hidden>
+    <label class="check"><input id="silent" type="checkbox"> <span data-t="silentNext"></span></label>
+    <select id="silent-kind" class="field"></select>
+  </div>
 </section>
 
 <section id="progress" hidden>
@@ -77,6 +82,14 @@
       <button id="new-url-go" class="btn primary" type="button" data-t="refreshLink"></button>
     </div>
     <div id="new-url-note" class="note small-note" hidden></div>
+  </div>
+  <div id="mirror" class="expired" hidden>
+    <div class="note" data-t="mirrorText"></div>
+    <div class="row">
+      <input id="mirror-url" class="field grow" spellcheck="false" autocomplete="off" dir="ltr">
+      <button id="mirror-go" class="btn primary" type="button" data-t="mirrorAdd"></button>
+    </div>
+    <div id="mirror-note" class="note small-note" hidden></div>
   </div>
   <div id="checks" class="checks" hidden></div>
   <div class="row where-row">

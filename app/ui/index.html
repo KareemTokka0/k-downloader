@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src https: http: data:; media-src https: http:; font-src 'self'">
@@ -12,30 +12,60 @@
     <svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="22" fill="#07382b"/><g fill="#3bf0a0" transform="translate(16.34 16.34) scale(.66)"><polygon points="8,8 30,8 30,42 58,8 86,8 30,72 30,92 8,92"/><polygon points="58,50 78,50 78,66 94,66 68,94 42,66 58,66"/></g></svg>
     <div><b>K Downloader</b><small>Kareem Downloader Tool</small></div>
   </div>
-  <nav>
-    <button class="nav on" data-page="download">Download</button>
-    <button class="nav" data-page="links">Links</button>
-    <button class="nav" data-page="browser">Browser</button>
-    <button class="nav" data-page="images">Images</button>
-    <button class="nav" data-page="footage">Footage</button>
-    <button class="nav" data-page="history">History</button>
-    <button class="nav" data-page="settings">Settings</button>
+  <nav class="navs">
+    <button class="nav on" data-page="downloads"><span class="ico" aria-hidden="true">⬇</span><span>Downloads</span></button>
+    <div id="dl-side" class="subnav"></div>
+    <div class="navgroup">Tools</div>
+    <button class="nav" data-page="links"><span class="ico" aria-hidden="true">≡</span><span>Links</span></button>
+    <button class="nav" data-page="browser"><span class="ico" aria-hidden="true">◎</span><span>Browser</span></button>
+    <button class="nav" data-page="images"><span class="ico" aria-hidden="true">▣</span><span>Images</span></button>
+    <button class="nav" data-page="footage"><span class="ico" aria-hidden="true">▶</span><span>Footage</span></button>
+    <button class="nav" data-page="history"><span class="ico" aria-hidden="true">↺</span><span>History</span></button>
+    <div class="navsep"></div>
+    <button class="nav" data-page="settings"><span class="ico" aria-hidden="true">⚙</span><span>Settings</span></button>
   </nav>
   <div class="side-foot">
     <span id="helper-state" class="dot off">Helper</span>
+    <button id="lang-toggle" class="link" type="button"></button>
     <span id="version"></span>
   </div>
-  <div class="credit">Developed by <b>Kareem Waheed</b><br><a href="https://www.linkedin.com/in/kareemtokka/" id="credit-mail">linkedin.com/in/kareemtokka</a></div>
+  <div class="credit"><span>Developed by</span> <b>Kareem Waheed</b><br><a href="https://www.linkedin.com/in/kareemtokka/" id="credit-mail">linkedin.com/in/kareemtokka</a></div>
 </aside>
 
 <main>
-  <section id="page-download" class="page on">
-    <div class="urlbar">
-      <input id="url" type="text" placeholder="Paste a video link and press Enter" spellcheck="false" autocomplete="off">
-      <button id="paste" class="btn" title="Paste from clipboard">Paste</button>
-      <button id="lookup" class="btn primary">Look up</button>
+  <section id="page-downloads" class="page dlpage on">
+    <div class="dl-top">
+      <div class="urlbar">
+        <input id="url" type="text" placeholder="Paste a link (a video page or a file) and press Enter" spellcheck="false" autocomplete="off" dir="auto">
+        <button id="paste" class="btn" title="Paste from clipboard">Paste</button>
+        <button id="lookup" class="btn primary">Download</button>
+      </div>
+      <div class="dl-actions">
+        <button id="b-resume" class="btn" type="button"><span aria-hidden="true">▶</span> <span data-t="resume"></span></button>
+        <button id="b-pause" class="btn" type="button"><span aria-hidden="true">❚❚</span> <span data-t="pause"></span></button>
+        <button id="b-delete" class="btn" type="button"><span aria-hidden="true">✕</span> <span data-t="delete"></span></button>
+        <button id="b-refresh" class="btn" type="button"><span aria-hidden="true">⟳</span> <span data-t="refreshShort"></span></button>
+        <span class="sep"></span>
+        <button id="q-toggle" class="btn primary" type="button"></button>
+      </div>
     </div>
-    <div id="info"></div>
+    <div id="info-wrap" class="dl-info" hidden><button id="info-close" class="link xclose" type="button" data-title="close">✕</button><div id="info"></div></div>
+    <div class="dl-tools">
+      <label class="ctl"><span data-t="atOnce"></span> <select id="max"></select></label>
+      <label class="ctl" data-title="connsTitle"><span data-t="conns"></span> <select id="conns"></select></label>
+      <label class="ctl"><span data-t="limit"></span> <input id="limit" type="number" min="0" step="50" class="num"> <span class="muted">KB/s</span></label>
+      <span class="grow"></span>
+      <input id="dl-search" type="search" class="num search" spellcheck="false" autocomplete="off">
+      <button id="b-more" class="btn" type="button"><span data-t="more"></span> ▾</button>
+    </div>
+    <div class="list" id="dl-list">
+      <table id="table">
+        <thead><tr id="head"></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div id="empty" class="empty muted" hidden></div>
+    </div>
+    <footer id="dl-status" class="status muted"></footer>
   </section>
 
   <section id="page-links" class="page">
@@ -95,7 +125,7 @@
   </section>
 
   <section id="page-history" class="page">
-    <div class="urlbar"><input id="search" type="search" placeholder="Search by name, link or folder" autocomplete="off"></div>
+    <div class="urlbar"><input id="search" type="search" dir="auto" placeholder="Search by name, link or folder" autocomplete="off"></div>
     <div id="history"></div>
   </section>
 
@@ -104,7 +134,7 @@
     <p class="sub">Three short steps and everything works by itself from then on. You can come back here any time from Settings.</p>
     <div class="setup-step"><div class="num">1</div><div class="body">
       <b>Browser button and download manager</b>
-      <small>Open your browser's extensions page, turn on <b>Developer mode</b> (top right), press <b>Load unpacked</b> and paste the folder path (it is already copied to your clipboard). The extension connects by itself.</small>
+      <small>Open your browser's extensions page, turn on Developer mode (top right), press Load unpacked and paste the folder path (it is already copied to your clipboard). The extension connects by itself.</small>
       <div class="row-actions"><button id="setup-chrome" class="btn primary">Open Chrome extensions</button><button id="setup-edge" class="btn">Open Edge extensions</button><button id="setup-extfolder" class="btn">Copy folder path</button><span id="setup-ext-note" class="sub"></span></div>
     </div></div>
     <div class="setup-step"><div class="num">2</div><div class="body">
@@ -120,32 +150,155 @@
   </section>
 
   <section id="page-settings" class="page">
-    <h2>Settings</h2>
+    <h2 data-t="settings"></h2>
+    <div class="chips set-nav">
+      <button class="chip" type="button" data-go="set-general" data-t="setGeneral"></button>
+      <button class="chip" type="button" data-go="set-queue" data-t="setQueue"></button>
+      <button class="chip" type="button" data-go="set-after" data-t="safety"></button>
+      <button class="chip" type="button" data-go="set-logins" data-t="logins"></button>
+      <button class="chip" type="button" data-go="set-silent" data-t="silentTitle"></button>
+      <button class="chip" type="button" data-go="set-connect" data-t="setConnect"></button>
+      <button class="chip" type="button" data-go="set-app" data-t="setApp"></button>
+    </div>
+
+    <h3 class="set-h" id="set-general" data-t="setGeneral"></h3>
+    <div class="setting"><div><b data-t="language"></b></div><select id="lang-select"><option value="en">English</option><option value="ar">العربية</option></select></div>
     <div class="setting"><div><b>Downloads folder</b><small id="out"></small></div><div><button id="open-out" class="btn">Open</button> <button id="change-out" class="btn">Change</button></div></div>
     <div class="setting"><div><b>Projects folder</b><small id="projects-note">Optional. A folder of project folders; pick a project below and downloads land inside it (01 Brief, 02 References, 03 Footage, 04 Photos, 05 Exports) instead of Downloads.</small><small id="projects"></small></div><div class="nowrap"><select id="project-current" class="maxw220"></select> <button id="change-projects" class="btn">Change</button> <button id="clear-projects" class="btn">Off</button></div></div>
+    <div class="setting"><div><b>Start with Windows</b><small>Runs quietly in the tray at sign-in, so the browser button and Claude Code always work.</small></div><label class="switch"><input id="startup" type="checkbox"><span></span></label></div>
     <div class="setting"><div><b>Ask where to save each download</b><small>Like a download manager: a Save-as window for every file or video you start from the browser, showing its size and how much space each drive has. Claude and playlist downloads go straight to their folder.</small></div><label class="switch"><input id="ask-where" type="checkbox"><span></span></label></div>
     <div class="setting"><div><b>Offer copied download links</b><small>When you copy a link to a file (.rar, .zip, .exe, .iso, .mp4…), a file-host page or a video page, a small popup in the corner asks whether to download it. It never takes the focus, closes by itself, and never asks twice about the same link.</small></div><label class="switch"><input id="clip-watch" type="checkbox"><span></span></label></div>
-    <div class="setting"><div><b>Downloads manager</b><small>Every download in one list, like a download manager: the queue (how many at once, start / stop, order), speed limit, a save folder per category, and the scheduler (start the queue at a time; when it is done: sleep or shut down).</small></div><div><button id="open-manager" class="btn">Open</button></div></div>
-    <div class="setting"><div><b>Files that are still downloading</b><small>Next to the file (recommended): written into a hidden <code>.kd-partial</code> folder on the drive you save to, so C: never fills up behind your back and nothing is copied at the end. Cache folder: the old way.</small></div><select id="partials"><option value="beside">Next to the file</option><option value="cache">In the cache folder</option></select></div>
+    <div class="setting"><div><b data-t="doneDialog"></b><small data-t="doneDialogHelp"></small></div><label class="switch"><input id="p-done-dialog" type="checkbox"><span></span></label></div>
+    <div class="setting"><div><b data-t="notifyDone"></b></div><label class="switch"><input id="p-notify" type="checkbox"><span></span></label></div>
+    <div class="setting"><div><b data-t="dropBox"></b><small data-t="dropBoxHelp"></small></div><label class="switch"><input id="p-dropbox" type="checkbox"><span></span></label></div>
+    <div class="setting stack"><b data-t="sounds"></b>
+      <div class="checks3">
+        <label class="check"><input id="snd-done" type="checkbox"> <span data-t="soundDone"></span></label>
+        <label class="check"><input id="snd-failed" type="checkbox"> <span data-t="soundFailed"></span></label>
+        <label class="check"><input id="snd-queue" type="checkbox"> <span data-t="soundQueue"></span></label>
+      </div></div>
+
+    <h3 class="set-h" id="set-queue" data-t="setQueue"></h3>
+    <div class="setting stack"><div><b data-t="catFolders"></b><small data-t="catHelp"></small></div><div id="cats"></div></div>
+    <div class="setting stack"><div class="setting-head"><b id="s-title" data-t="scheduler"></b><select id="s-queue"></select></div>
+      <label class="check"><input id="s-on" type="checkbox"> <span data-t="startAt"></span> <input id="s-time" type="time" class="num"></label>
+      <div id="s-days" class="days"></div>
+      <small class="muted" data-t="daysHelp"></small>
+      <label class="ctl block"><span data-t="whenDone"></span> <select id="s-after"></select></label>
+      <small class="muted" data-t="afterHelp"></small>
+    </div>
+    <div class="setting stack"><div><b data-t="speedRules"></b><small data-t="speedRulesHelp"></small></div>
+      <div id="rules" class="rules"></div>
+      <div class="mrow"><button id="rule-add" class="btn" type="button" data-t="addRule"></button><span id="rule-now" class="muted small grow now"></span></div>
+    </div>
+    <div class="setting stack"><b data-t="gaming"></b>
+      <label class="check"><input id="g-on" type="checkbox"> <span data-t="gamingOn"></span></label>
+      <div class="indent">
+        <label class="check"><input id="g-limit-r" type="radio" name="g-mode" value="limit"> <span data-t="gamingLimit"></span> <input id="g-limit" type="number" min="0" step="50" class="num"> <span class="muted">KB/s</span></label>
+        <label class="check"><input id="g-pause-r" type="radio" name="g-mode" value="pause"> <span data-t="gamingPause"></span></label>
+        <p id="g-state" class="muted small tight"></p>
+      </div>
+    </div>
+    <div class="setting stack"><div><b data-t="proxyTitle"></b><small id="p-proxy-note" data-t="proxyHelp"></small></div>
+      <div class="setting-line"><input id="p-proxy" class="field mono" dir="ltr" placeholder="http://127.0.0.1:8080" spellcheck="false"><button id="p-proxy-save" class="btn" type="button" data-t="save"></button></div>
+    </div>
+    <div class="setting"><div><b>Files that are still downloading</b><small>Next to the file (recommended): written into a hidden .kd-partial folder on the drive you save to, so C: never fills up behind your back and nothing is copied at the end. Cache folder: the old way.</small></div><select id="partials"><option value="beside">Next to the file</option><option value="cache">In the cache folder</option></select></div>
     <div class="setting"><div><b>Cache folder</b><small>Speech models, the GPU engine and, if you chose so above, files that are still downloading. Move it to a bigger drive if you like; the helper restarts.</small><small id="cache"></small></div><div class="nowrap"><button id="change-cache" class="btn">Change</button> <button id="clear-cache" class="btn">Default</button></div></div>
     <div class="setting stack"><div class="setting-head"><div><b>Unfinished downloads</b><small id="unf-note">Downloads that stopped before the end (no space, connection lost, closed). Resume continues from where it stopped; Delete frees the space at once.</small></div><div class="nowrap"><small>Delete after</small> <select id="keep-days"><option value="1">1 day</option><option value="3">3 days</option><option value="7">7 days</option><option value="30">30 days</option><option value="0">Never</option></select></div></div><div id="unfinished" class="unf-list"></div></div>
     <div class="setting"><div><b>Free space</b><small id="disk-note">Checking the drives...</small></div></div>
+
+    <h3 class="set-h" id="set-after" data-t="safety"></h3>
+    <div class="setting"><div><b data-t="scanAfter"></b><small data-t="scanHelp"></small></div><label class="switch"><input id="scan-after" type="checkbox"><span></span></label></div>
+    <div class="setting"><div><b data-t="archiveTest"></b><small data-t="archiveHelp"></small></div><label class="switch"><input id="a-test" type="checkbox"><span></span></label></div>
+    <div class="setting stack"><b data-t="extractIn"></b>
+      <div id="x-cats" class="xcats"></div>
+      <label class="check"><input id="x-delete" type="checkbox"> <span data-t="extractDelete"></span></label>
+    </div>
+
+    <h3 class="set-h" id="set-logins" data-t="logins"></h3>
+    <div class="setting stack"><small class="muted" data-t="loginsHelp"></small>
+      <div id="login-list" class="unf-list"></div>
+      <div class="setting-line login-add">
+        <input id="lg-host" class="field" dir="ltr" spellcheck="false" autocomplete="off">
+        <input id="lg-user" class="field" dir="ltr" spellcheck="false" autocomplete="off">
+        <input id="lg-pass" class="field" dir="ltr" type="password" autocomplete="new-password">
+        <button id="lg-add" class="btn" type="button" data-t="add"></button>
+      </div>
+      <small id="lg-note" class="muted"></small>
+    </div>
+
+    <h3 class="set-h" id="set-silent" data-t="silentTitle"></h3>
+    <div class="setting stack"><small class="muted" data-t="silentHelp"></small><div id="silent-list" class="unf-list"></div></div>
+
+    <h3 class="set-h" id="set-connect" data-t="setConnect"></h3>
     <div class="setting stack"><div class="setting-head"><div><b>Source health</b><small id="sources-note">Every search site is tried once a day with a fixed phrase. A site that used to answer and now gives nothing is marked broken.</small></div><button id="sources-check" class="btn">Check now</button></div><div id="sources" class="sources"></div></div>
-    <div class="setting"><div><b>Start with Windows</b><small>Runs quietly in the tray at sign-in, so the browser button and Claude Code always work.</small></div><label class="switch"><input id="startup" type="checkbox"><span></span></label></div>
-    <div class="setting"><div><b>Chrome extension</b><small>The Download button on YouTube, Facebook, Instagram and more, plus a download manager for every file you save in Chrome. Open <code>chrome://extensions</code>, turn on Developer mode, press <b>Load unpacked</b> and pick this folder. Then click the K icon in Chrome and press <b>Connect</b>. After an update, press the reload arrow on the extension's card.</small></div><button id="open-extension" class="btn">Open folder</button></div>
+    <div class="setting"><div><b>Chrome extension</b><small>The Download button on YouTube, Facebook, Instagram and more, plus a download manager for every file you save in Chrome. Open chrome://extensions, turn on Developer mode, press Load unpacked and pick this folder. Then click the K icon in Chrome and press Connect. After an update, press the reload arrow on the extension's card.</small></div><button id="open-extension" class="btn">Open folder</button></div>
     <div class="setting"><div><b>Userscript (optional)</b><small>The same Download button for browsers without the extension, through OrangeMonkey or Tampermonkey.</small></div><button id="install-script" class="btn">Install script</button></div>
     <div class="setting"><div><b>Claude</b><small id="mcp-note">Registered automatically in Claude Code and the Claude desktop app every time K Downloader starts. Restart Claude once after installing.</small></div><div class="nowrap"><button id="register-mcp" class="btn">Register again</button> <button id="open-setup" class="btn">Setup guide</button></div></div>
+    <div class="setting"><div><b>Image sources</b><small>No keys needed: the app reads each site's own search page in a hidden browser window. Green sources (Pexels, Pixabay, Unsplash) are free to use; Openverse and Wikimedia show the licence per photo; the grey sources (Google, Bing, Yandex, Pinterest) are reference only and must never be published; paid stock sites are left out on purpose. Sign in to Pinterest or Google on the Browser page to get their full results. A site that asks to check you are human opens a window once.</small></div></div>
+    <div class="setting"><div><b>Pairing code</b><small>Only needed if the browser script asks for it.</small></div><div><code id="code" class="code">••••••••</code> <button id="show-code" class="btn">Show</button> <button id="copy-code" class="btn">Copy</button></div></div>
+
+    <h3 class="set-h" id="set-app" data-t="setApp"></h3>
     <div class="setting stack"><div class="setting-head"><div><b>App updates</b><small id="upd-note">Point this at the team's shared folder (or a web address) that holds the newest Setup file and latest.json. The app checks every 6 hours and installs quietly at sign-in.</small></div><div class="nowrap"><button id="upd-check" class="btn">Check now</button> <button id="upd-install" class="btn primary" hidden>Install update</button></div></div>
       <div class="setting-line"><input id="upd-source" type="text" placeholder="\\server\share\K Downloader\dist  or  https://example.com/kd" spellcheck="false" autocomplete="off" class="field mono"><button id="upd-save" class="btn">Save</button><label class="switch" title="Install updates automatically at sign-in"><input id="upd-auto" type="checkbox"><span></span></label></div></div>
     <div class="setting"><div><b>GPU speech engine</b><small id="gpu-note">Checking the graphics card...</small></div><button id="gpu-install" class="btn" hidden>Install (650 MB)</button></div>
     <div class="setting"><div><b>Download engine</b><small id="engine-note">Updates itself once a day.</small></div><button id="update-engine" class="btn">Update now</button></div>
-    <div class="setting"><div><b>Image sources</b><small>No keys needed: the app reads each site's own search page in a hidden browser window. Green sources (Pexels, Pixabay, Unsplash) are free to use; Openverse and Wikimedia show the licence per photo; the grey sources (Google, Bing, Yandex, Pinterest) are reference only and must never be published; paid stock sites are left out on purpose. Sign in to Pinterest or Google on the Browser page to get their full results. A site that asks to check you are human opens a window once.</small></div></div>
-    <div class="setting"><div><b>Pairing code</b><small>Only needed if the browser script asks for it.</small></div><div><code id="code" class="code">••••••••</code> <button id="show-code" class="btn">Show</button> <button id="copy-code" class="btn">Copy</button></div></div>
     <div class="setting"><div><b>Data folder</b><small id="data"></small></div><button id="open-data" class="btn">Open</button></div>
   </section>
-
-  <aside id="jobs" class="jobs" hidden></aside>
 </main>
+
+<div id="menu" class="menu" hidden></div>
+<div id="modal" class="modal" hidden>
+  <div class="box">
+    <div id="m-text"></div>
+    <input id="m-input" type="number" min="0" step="50" class="num wide">
+    <div class="mrow end"><button id="m-cancel" class="btn" type="button" data-t="cancel"></button><button id="m-ok" class="btn primary" type="button" data-t="ok"></button></div>
+  </div>
+</div>
+<div id="grab" class="modal" hidden>
+  <div class="box wide dlg">
+    <h3 data-t="grabTitle"></h3>
+    <p class="muted small tight" data-t="grabHelp"></p>
+    <div class="mrow"><input id="g-url" class="num wide" dir="ltr" spellcheck="false" autocomplete="off" placeholder="https://"></div>
+    <div class="gopts">
+      <label class="ctl"><span data-t="depth"></span> <select id="g-depth"></select></label>
+      <label class="ctl"><span data-t="maxFiles"></span> <input id="g-max" type="number" min="1" max="1000" value="200" class="num short"></label>
+      <label class="check inline"><input id="g-same" type="checkbox" checked> <span data-t="sameDomain"></span></label>
+    </div>
+    <div class="gopts"><span class="muted" data-t="types"></span><span id="g-types" class="types"></span>
+      <input id="g-ext" class="num short2" dir="ltr" spellcheck="false" autocomplete="off"></div>
+    <div class="mrow"><button id="g-find" class="btn primary" type="button" data-t="findLinks"></button><span id="g-note" class="muted small grow now"></span></div>
+    <div id="g-res" class="res" hidden>
+      <label class="check head"><input id="g-all" type="checkbox" checked> <span id="g-count"></span></label>
+      <div id="g-list" class="links"></div>
+    </div>
+    <div class="mrow end foot">
+      <label class="ctl"><span data-t="toQueue"></span> <select id="g-queue"></select></label>
+      <label class="check inline"><input id="g-now" type="checkbox"> <span data-t="startNowBox"></span></label>
+      <span class="grow"></span>
+      <button id="g-cancel" class="btn" type="button" data-t="close"></button>
+      <button id="g-add" class="btn primary" type="button" data-t="addChosen" disabled></button>
+    </div>
+  </div>
+</div>
+
+<div id="pat" class="modal" hidden>
+  <div class="box wide dlg">
+    <h3 data-t="patTitle"></h3>
+    <p class="muted small tight" data-t="patHelp"></p>
+    <div class="mrow"><input id="p-pat" class="num wide" dir="ltr" spellcheck="false" autocomplete="off" placeholder="https://example.com/photos/img[001-050].jpg"></div>
+    <div id="p-count" class="pcount muted small"></div>
+    <div class="mrow end foot">
+      <label class="ctl"><span data-t="toQueue"></span> <select id="p-queue"></select></label>
+      <label class="check inline"><input id="p-now" type="checkbox"> <span data-t="startNowBox"></span></label>
+      <span class="grow"></span>
+      <button id="p-cancel" class="btn" type="button" data-t="close"></button>
+      <button id="p-add" class="btn primary" type="button" data-t="add" disabled></button>
+    </div>
+  </div>
+</div>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
+<script src="downloads.js"></script>
 </body>
 </html>

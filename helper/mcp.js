@@ -569,9 +569,12 @@ async function call(name, a = {}) {
     case 'list_history': {
       const q = String(a.query || '').toLowerCase();
       const entries = (await api('GET', '/history')).entries
-        .filter((e) => !q || String(e.title).toLowerCase().includes(q))
+        .filter((e) => !q || String(e.title || '').toLowerCase().includes(q))
         .slice(0, Number(a.limit) || 30)
-        .map((e) => ({ id: e.id, title: e.title, what: e.label, file: e.file, exists: e.exists, sizeBytes: e.size, at: new Date(e.at).toISOString() }));
+        // A queue report has no file: it says what the queue finished and what failed.
+        .map((e) => (e.kind === 'report'
+          ? { id: e.id, kind: 'report', title: e.title, at: new Date(e.at).toISOString(), done: ((e.report || {}).done || []).length, failed: ((e.report || {}).failed || []).map((f) => `${f.title}: ${f.error}`) }
+          : { id: e.id, title: e.title, what: e.label, file: e.file, exists: e.exists, sizeBytes: e.size, at: new Date(e.at).toISOString(), ...(e.archive ? { archive: e.archive } : {}) }));
       return { entries };
     }
     case 'show_in_explorer':

@@ -97,3 +97,13 @@ select.field { padding: 4px 8px; }
 .checks .ln .v { min-width: 0; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .checks .ok { color: #86efac; } .checks .bad { color: var(--red); font-weight: 600; } .checks .wait { color: var(--muted); }
 .checks .link { margin-inline-start: 6px; }
+/* 3.16.0: SSD / HDD on each drive, the disk advice, "start without this window", mirrors. */
+.drive .kind { margin-inline-start: 6px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700; background: #26282d; color: var(--muted); vertical-align: 1px; }
+.drive .kind.ssd { background: #0f2e22; color: #86efac; }
+.drive .kind.hdd { background: #33270b; color: #fbbf24; }
+.note.advice.warn { color: #fbbf24; }
+.note.advice .link { color: #86efac; }
+.silent { align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); }
+.silent .check { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.silent .check input { accent-color: #16a34a; }
+.silent select { width: auto; flex: 1; min-width: 0; padding: 4px 8px; }

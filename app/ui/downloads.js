@@ -1,10 +1,21 @@
 'use strict';
-// The downloads manager window (app/manager.js): every download in one list, the queue's controls, category
-// folders and the scheduler. Refreshes every second; nothing here touches the network or files directly.
+// The Downloads page of the main window (the app's home), with its filters in the sidebar, and the download settings
+// on the Settings page: every download in one list, the queue's controls, category folders, the scheduler, site
+// logins. Talks to app/manager.js through window.kdm; nothing here touches the network or files directly. Its own
+// texts are in T (English and Arabic); the rest of the window is translated by i18n.js.
 
 const T = {
   en: {
-    other: 'عربي', resume: 'Resume', pause: 'Pause', delete: 'Delete', moveUp: 'Move up', moveDown: 'Move down',
+    other: 'عربي', resume: 'Resume', refreshShort: 'Refresh link', running: 'Running', catsGroup: 'Categories', toolsGroup: 'Tools',
+    setGeneral: 'General', setQueue: 'Downloads and queue', setConnect: 'Browser, Claude and sources', setApp: 'App', language: 'Language',
+    doneDialog: 'Show the "Download complete" box', doneDialogHelp: 'A small box with Open, Open folder and Close when a download finishes, also for downloads started without their window.',
+    dropBox: 'Drop box', dropBoxHelp: 'A small box that stays on top of every window: drop a link on it from the browser and it downloads. Drag it anywhere; right-click it to hide it.',
+    proxyTitle: 'Proxy for downloads', archiveTest: 'Test archives after downloading', archiveHelp: 'Each finished rar, zip or 7z is read through once at the lowest priority (about one minute for 8 to 10 GB), paused while you play or while another download writes to the same disk. The list then says Archive OK or Damaged.',
+    logins: 'Site logins', loginsHelp: 'A user name and password for a site that asks for them before it gives a file (HTTP login). Saved encrypted with your Windows account; never written in plain text or in the log.',
+    loginHost: 'site, e.g. files.example.com', loginUser: 'user name', loginPass: 'password', loginNone: 'No logins saved.', loginBad: 'Write the site, the user name and the password.', loginAdded: (h) => `Saved for ${h}.`, loginFail: (e) => `Not saved: ${e}`,
+    silentTitle: 'Start without the window', silentHelp: 'Sites and file types for which a download starts right away, without the Save-as window, in the usual folder. Chosen in the download window.', silentNone: 'None yet. Tick "Next time start right away" in a download window to add one.', silentHost: (h) => `Every file from ${h}`, silentExt: (x) => `Every .${x} file`, removeIt: 'Remove',
+    moveDrive: 'Move to another drive…', moveAsk: 'Pick the folder to move it to', moving: (p, d) => `Moving ${p}% to ${d}`, moveFail: (e) => `Move failed: ${e}`, moved: (d) => `Moved to ${d}.`,
+    rep: (n, d, f) => `${n}: ${d} done, ${f} failed`, pause: 'Pause', delete: 'Delete', moveUp: 'Move up', moveDown: 'Move down',
     atOnce: 'At once', conns: 'Connections', connsTitle: 'Connections for one file. Fewer is kinder to a slow line or a strict site.', limit: 'Speed limit', settings: 'Settings', startQueue: '▶ Start queue', stopQueue: '■ Stop queue',
     cats: { all: 'All downloads', video: 'Video', music: 'Music', programs: 'Programs', compressed: 'Compressed', documents: 'Documents', other: 'Other' },
     statusGroup: 'Status', unfinished: 'Unfinished', finished: 'Finished', queue: 'Queue (later)',
@@ -53,11 +64,20 @@ const T = {
     safety: 'After a download', scanAfter: 'Scan each finished file with Windows Defender', scanHelp: 'A file with a virus is quarantined by Defender, and the list says so.',
     extractIn: 'Extract archives (zip, rar, 7z) by themselves, in:', extractDelete: 'Delete the archive after extracting',
     sounds: 'Sounds', soundDone: 'A download finished', soundFailed: 'A download failed', soundQueue: 'The queue finished',
-    mk: { verifyOk: 'Matches', verifyBad: 'Differs', verifyRun: 'Checking', scanClean: 'Clean', scanInfected: 'Virus', scanRun: 'Scanning', expired: 'Link expired', extracted: 'Extracted' },
-    mkTitle: { verifyOk: 'The file matches its SHA-256 / MD5 code 100%', verifyBad: 'Different from its code: the file is damaged or tampered with', scanClean: 'Windows Defender: clean', scanInfected: 'Windows Defender found a virus and quarantined it', expired: 'The site\'s link expired: open the download window and paste a fresh link' },
+    mk: { archiveOk: 'Archive OK', archiveBad: 'Damaged', archiveRun: 'Testing', archiveWait: 'Test waits', moveErr: 'Move failed', verifyOk: 'Matches', verifyBad: 'Differs', verifyRun: 'Checking', scanClean: 'Clean', scanInfected: 'Virus', scanRun: 'Scanning', expired: 'Link expired', extracted: 'Extracted' },
+    mkTitle: { archiveOk: 'Every file inside the archive was read without an error', archiveRun: 'Reading the archive through at low priority', archiveWait: 'Waits for the game or the other download on this disk', verifyOk: 'The file matches its SHA-256 / MD5 code 100%', verifyBad: 'Different from its code: the file is damaged or tampered with', scanClean: 'Windows Defender: clean', scanInfected: 'Windows Defender found a virus and quarantined it', expired: 'The site\'s link expired: open the download window and paste a fresh link' },
   },
   ar: {
-    other: 'English', resume: 'كمّل', pause: 'إيقاف مؤقت', delete: 'مسح', moveUp: 'لفوق', moveDown: 'لتحت',
+    other: 'English', resume: 'كمّل', refreshShort: 'حدّث الرابط', running: 'شغّال', catsGroup: 'التصنيفات', toolsGroup: 'أدوات',
+    setGeneral: 'عام', setQueue: 'التحميل والطابور', setConnect: 'المتصفح وClaude والمصادر', setApp: 'البرنامج', language: 'اللغة',
+    doneDialog: 'اظهر مربع "التحميل خلص"', doneDialogHelp: 'مربع صغير فيه افتح وافتح الفولدر وإغلاق لما تحميل يخلص، حتى التحميلات اللي بدأت من غير شباكها.',
+    dropBox: 'صندوق الإسقاط', dropBoxHelp: 'مربع صغير فوق كل الشبابيك: اسحب عليه رابط من المتصفح ويتحمّل. حرّكه مكان ما تحب، وكليك يمين عليه عشان تخفيه.',
+    proxyTitle: 'بروكسي للتحميل', archiveTest: 'اختبر الملفات المضغوطة بعد التحميل', archiveHelp: 'كل rar أو zip أو 7z يخلص بيتقري مرة على أقل أولوية (حوالي دقيقة لكل 8 لـ 10 جيجا)، وبيقف وانت بتلعب أو لما تحميل تاني بيكتب على نفس الهارد. القايمة بعدها بتقول سليم أو بايظ.',
+    logins: 'حسابات المواقع', loginsHelp: 'اسم مستخدم وباسورد لموقع بيطلبهم قبل ما يدي الملف (دخول HTTP). بيتحفظوا متشفرين بحساب الويندوز بتاعك، ولا بيتكتبوا عادي ولا في السجل.',
+    loginHost: 'الموقع، زي files.example.com', loginUser: 'اسم المستخدم', loginPass: 'الباسورد', loginNone: 'مفيش حسابات محفوظة.', loginBad: 'اكتب الموقع واسم المستخدم والباسورد.', loginAdded: (h) => `اتحفظ لـ ${h}.`, loginFail: (e) => `ما اتحفظش: ${e}`,
+    silentTitle: 'ابدأ من غير الشباك', silentHelp: 'مواقع وأنواع ملفات التحميل بيبدأ فيها على طول من غير شباك الحفظ، في الفولدر العادي. بتختارها من شباك التحميل.', silentNone: 'لسه مفيش. علّم على "المرة الجاية ابدأ على طول" في شباك تحميل عشان تضيف.', silentHost: (h) => `كل ملف من ${h}`, silentExt: (x) => `كل ملف .${x}`, removeIt: 'شيل',
+    moveDrive: 'انقله لهارد تاني…', moveAsk: 'اختار الفولدر اللي هيتنقل له', moving: (p, d) => `بيتنقل ${p}% لـ ${d}`, moveFail: (e) => `النقل فشل: ${e}`, moved: (d) => `اتنقل لـ ${d}.`,
+    rep: (n, d, f) => `${n}: ${d} خلص، ${f} فشل`, pause: 'إيقاف مؤقت', delete: 'مسح', moveUp: 'لفوق', moveDown: 'لتحت',
     atOnce: 'مع بعض', conns: 'الاتصالات', connsTitle: 'عدد الاتصالات للملف الواحد. الأقل أريح لخط بطيء أو موقع بيزعل.', limit: 'حد السرعة', settings: 'الإعدادات', startQueue: '▶ شغّل الطابور', stopQueue: '■ وقّف الطابور',
     cats: { all: 'كل التحميلات', video: 'فيديو', music: 'صوت', programs: 'برامج', compressed: 'مضغوطة', documents: 'مستندات', other: 'تاني' },
     statusGroup: 'الحالة', unfinished: 'ما خلصتش', finished: 'خلصت', queue: 'الطابور (بعدين)',
@@ -106,8 +126,8 @@ const T = {
     safety: 'بعد التحميل', scanAfter: 'افحص كل ملف يخلص بـ Windows Defender', scanHelp: 'الملف اللي فيه فيروس Defender بيحجزه، والقايمة بتقول كده.',
     extractIn: 'فك الملفات المضغوطة (zip و rar و 7z) لوحدها، في:', extractDelete: 'امسح الملف المضغوط بعد ما يتفك',
     sounds: 'الأصوات', soundDone: 'تحميل خلص', soundFailed: 'تحميل فشل', soundQueue: 'الطابور خلص',
-    mk: { verifyOk: 'سليم', verifyBad: 'مختلف', verifyRun: 'بيتشيك', scanClean: 'نضيف', scanInfected: 'فيروس', scanRun: 'بيتفحص', expired: 'الرابط انتهى', extracted: 'اتفك' },
-    mkTitle: { verifyOk: 'الملف مطابق لكود SHA-256 / MD5 بتاعه 100%', verifyBad: 'مختلف عن الكود — الملف بايظ أو متلاعب فيه', scanClean: 'Windows Defender: نضيف', scanInfected: 'Windows Defender لقى فيروس وحجزه', expired: 'رابط الموقع انتهى: افتح شباك التحميل والصق رابط جديد' },
+    mk: { archiveOk: 'المضغوط سليم', archiveBad: 'بايظ', archiveRun: 'بيتختبر', archiveWait: 'الاختبار مستني', moveErr: 'النقل فشل', verifyOk: 'سليم', verifyBad: 'مختلف', verifyRun: 'بيتشيك', scanClean: 'نضيف', scanInfected: 'فيروس', scanRun: 'بيتفحص', expired: 'الرابط انتهى', extracted: 'اتفك' },
+    mkTitle: { archiveOk: 'كل ملف جوه المضغوط اتقرا من غير غلط', archiveRun: 'بيقرا المضغوط على أقل أولوية', archiveWait: 'مستني اللعبة أو التحميل التاني على نفس الهارد يخلص', verifyOk: 'الملف مطابق لكود SHA-256 / MD5 بتاعه 100%', verifyBad: 'مختلف عن الكود — الملف بايظ أو متلاعب فيه', scanClean: 'Windows Defender: نضيف', scanInfected: 'Windows Defender لقى فيروس وحجزه', expired: 'رابط الموقع انتهى: افتح شباك التحميل والصق رابط جديد' },
   },
 };
 const CATS = ['video', 'music', 'programs', 'compressed', 'documents', 'other'];
@@ -123,7 +143,7 @@ const catOf = (name) => {
   return CATS.find((c) => EXT[c] && ext && EXT[c].split(' ').includes(ext)) || 'other';
 };
 
-const $ = (id) => document.getElementById(id);
+// $ (getElementById) comes from app.js, loaded first in the same window.
 let L = 'en';
 let rows = [];
 let queue = {};
@@ -168,6 +188,8 @@ const ACTIVE = ['queued', 'running', 'asking', 'paused', 'error'];
 /* ---------- data ---------- */
 
 async function refresh() {
+  // The window lives on hidden in the tray: nothing is asked of the helper while nobody can see it.
+  if (document.hidden) return;
   const r = await window.kdm.list();
   if (!r || r.offline) { offline = true; draw(); return; }
   offline = false;
@@ -183,11 +205,14 @@ async function refresh() {
       status, pausing: Boolean(j.pausing), diskBusy: Boolean(j.diskBusy), later: j.later, stage: j.stage, folder: j.file ? dirOf(j.file) : j.out || '', file: j.file || '', category: j.category || catOf(j.title),
       order: j.order || 0, at: 0, kind: j.kind, error: j.error, url: j.url || '',
       verify: j.verify || null, scan: j.scan || null, extracted: j.extracted || null, expired: Boolean(j.expired),
+      archive: j.archive || null, moving: j.moving || null, moveError: j.moveError || '',
     };
   });
   for (const h of r.history || []) {
+    // A queue's report is a History entry, not a download.
+    if (h.kind === 'report') continue;
     if (h.file && files.has(h.file.toLowerCase())) continue;
-    list.push({ key: `h:${h.id}`, id: h.id, job: false, name: baseName(h.file) || h.title, size: h.size || 0, pct: 100, speed: 0, eta: 0, status: h.exists === false ? 'missing' : 'done', folder: dirOf(h.file), file: h.file || '', category: catOf(h.file || h.title), order: Infinity, at: h.at || 0, url: h.url || '' });
+    list.push({ key: `h:${h.id}`, id: h.id, job: false, name: baseName(h.file) || h.title, size: h.size || 0, pct: 100, speed: 0, eta: 0, status: h.exists === false ? 'missing' : 'done', folder: dirOf(h.file), file: h.file || '', category: catOf(h.file || h.title), order: Infinity, at: h.at || 0, url: h.url || '', archive: h.archive || null, moving: h.moving || null, moveError: h.moveError || '' });
   }
   rows = list;
   draw();
@@ -203,6 +228,7 @@ const matches = (r) => {
 const visible = () => rows.filter((r) => matches(r) && inFilter(r));
 const inFilter = (r) => {
   if (filter === 'all') return true;
+  if (filter === 'running') return r.status === 'running';
   if (CATS.includes(filter)) return r.category === filter;
   if (filter === 'unfinished') return ACTIVE.includes(r.status);
   if (filter === 'finished') return r.status === 'done' || r.status === 'missing';
@@ -223,6 +249,7 @@ function sorted(list) {
 }
 
 function stText(r) {
+  if (r.moving) return t('moving', Math.floor(r.moving.percent || 0), r.moving.to || '');
   if (r.status === 'missing') return '—';
   if (r.status === 'queued' && r.later) return `${t('st.later')} · ${qName(qObj(r.queue))}`;
   if (r.status === 'queued' && r.stage === 'retry') return t('st.retry');
@@ -244,9 +271,10 @@ function drawHead() {
   }));
 }
 
+const onPage = () => $('page-downloads').classList.contains('on');
 function drawSide() {
   const count = (f) => { const keep = filter; filter = f; const n = visible().length; filter = keep; return n; };
-  const b = (f, label) => el('button', { class: filter === f ? 'on' : '', type: 'button', onclick: () => { filter = f; draw(); } }, label, el('span', {}, String(count(f))));
+  const b = (f, label, cls = '') => el('button', { class: `sub ${cls} ${filter === f && onPage() ? 'on' : ''}`, type: 'button', onclick: () => { filter = f; go('downloads'); draw(); } }, el('span', { class: 'lbl' }, label), el('span', { class: 'n' }, String(count(f))));
   // Queues like IDM's: pick one to see and run it; drop a download on one to move it there; right-click for more.
   const qb = (q) => {
     const btn = b(`q:${q.id}`, `${q.running ? '▶ ' : ''}${qName(q)}`);
@@ -257,10 +285,13 @@ function drawSide() {
     btn.addEventListener('contextmenu', (e) => { e.preventDefault(); queueMenu(q, e.clientX, e.clientY); });
     return btn;
   };
-  $('side').replaceChildren(b('all', t('cats.all')), ...CATS.map((c) => b(c, t(`cats.${c}`))), el('div', { class: 'group' }, t('statusGroup')),
-    b('unfinished', t('unfinished')), b('finished', t('finished')),
-    el('div', { class: 'group' }, t('queuesGroup')), ...queues().map(qb),
-    el('button', { type: 'button', class: 'addq', onclick: newQueue }, t('newQueue')));
+  // Categories fold away like a download manager's tree; the choice is kept.
+  const open = localStorage.getItem('catsOpen') !== '0';
+  const head = el('button', { class: 'subgroup fold', type: 'button', 'aria-expanded': String(open), onclick: () => { localStorage.setItem('catsOpen', open ? '0' : '1'); drawSide(); } }, `${open ? '▾' : '▸'} ${t('catsGroup')}`);
+  $('dl-side').replaceChildren(b('all', t('cats.all')), b('running', t('running')), head, ...(open ? CATS.map((c) => b(c, t(`cats.${c}`), 'deep')) : []),
+    b('finished', t('finished')), b('unfinished', t('unfinished')),
+    el('div', { class: 'subgroup' }, t('queuesGroup')), ...queues().map((q) => { const x = qb(q); x.classList.add('deep'); return x; }),
+    el('button', { type: 'button', class: 'sub deep addq', onclick: newQueue }, t('newQueue')));
 }
 
 function drawRows() {
@@ -281,10 +312,10 @@ function drawRows() {
       ondrop: (e) => { e.preventDefault(); tr.classList.remove('drop'); dropBefore(dragKey, r.key); dragKey = ''; },
     },
     el('td', { class: 'name', title: r.error || r.name }, el('div', { class: 'nm' }, el('span', { class: `cat ${r.category}` }), el('b', {}, r.name), el('span', { class: 'marks' }, ...marks(r)))),
-    el('td', {}, bytes(r.size)),
+    el('td', { class: 'n' }, bytes(r.size)),
     el('td', {}, el('div', { class: 'prog' }, fill, el('span', {}, `${Math.floor(r.pct)}%`))),
-    el('td', {}, r.speed ? `${bytes(r.speed)}/s` : '—'),
-    el('td', {}, r.status === 'running' ? time(r.eta) : '—'),
+    el('td', { class: 'n' }, r.speed ? `${bytes(r.speed)}/s` : '—'),
+    el('td', { class: 'n' }, r.status === 'running' ? time(r.eta) : '—'),
     el('td', { class: `st-${r.status === 'queued' && r.later ? 'later' : r.status}`, title: r.error || '' }, stText(r)),
     el('td', { class: 'folder', title: r.folder }, r.folder));
     return tr;
@@ -303,6 +334,13 @@ function marks(r) {
   else if (r.scan === 'running') out.push(m('', 'scanRun'));
   if (r.extracted && r.extracted.ok) { const x = m('ok', 'extracted'); x.title = r.extracted.dir || ''; out.push(x); }
   if (r.expired && r.status === 'error') out.push(m('warn', 'expired', 'expired'));
+  // 3.16.0: the archive test and a move to another drive.
+  const a = r.archive;
+  if (a && a.state === 'ok') out.push(m('ok', 'archiveOk', 'archiveOk'));
+  else if (a && a.state === 'bad') { const x = m('bad', 'archiveBad'); x.textContent = a.detail ? `${t('mk.archiveBad')}: ${a.detail}` : t('mk.archiveBad'); x.title = a.detail || ''; out.push(x); }
+  else if (a && a.state === 'running') out.push(m('', 'archiveRun', 'archiveRun'));
+  else if (a && a.state === 'waiting') out.push(m('', 'archiveWait', 'archiveWait'));
+  if (r.moveError) { const x = m('bad', 'moveErr'); x.title = r.moveError; out.push(x); }
   return out;
 }
 
@@ -318,16 +356,13 @@ function drawBar() {
   $('b-resume').disabled = !can((x) => ['paused', 'error'].includes(x.status) || (x.status === 'queued' && x.later));
   $('b-pause').disabled = !can((x) => (x.status === 'running' || x.status === 'queued') && x.kind === 'file');
   $('b-delete').disabled = !r;
-  $('b-up').disabled = !can((x) => ACTIVE.includes(x.status) && x.status !== 'running');
-  $('b-down').disabled = $('b-up').disabled;
+  $('b-refresh').disabled = !can((x) => x.kind === 'file' && ['running', 'queued', 'paused', 'error'].includes(x.status));
   const active = rows.filter((x) => x.status === 'running');
-  if (Date.now() > flashUntil) $('status').textContent = t('bar', { running: queue.running, waiting: queue.waiting || 0, active: active.length, speed: bytes(active.reduce((s, x) => s + (x.speed || 0), 0)), max: queue.maxParallel || 3 });
+  if (Date.now() > flashUntil) $('dl-status').textContent = t('bar', { running: queue.running, waiting: queue.waiting || 0, active: active.length, speed: bytes(active.reduce((s, x) => s + (x.speed || 0), 0)), max: queue.maxParallel || 3 });
 }
 
-let lastSchedQ = '';
 function draw() {
   drawHead(); drawSide(); drawRows(); drawBar(); drawLive();
-  if (lastSchedQ !== curQ()) { lastSchedQ = curQ(); drawSettings(); }
 }
 
 /* ---------- actions ---------- */
@@ -350,6 +385,8 @@ function ask(text, value) {
   return new Promise((resolve) => {
     $('m-text').textContent = text;
     $('m-input').hidden = value === undefined;
+    $('m-input').type = typeof value === 'number' ? 'number' : 'text';
+    $('m-input').dir = typeof value === 'number' ? '' : 'auto';
     $('m-input').value = value === undefined ? '' : String(value);
     $('modal').hidden = false;
     (value === undefined ? $('m-ok') : $('m-input')).focus();
@@ -424,12 +461,38 @@ function menu(r, x, y) {
     ...(r.job && active && r.status !== 'running' ? [el('hr'), ...queues().filter((q) => !(r.later && q.id === r.queue)).map((q) => item(t('moveTo', qName(q)), () => act(r, 'queue', { queue: q.id })))] : []),
     el('hr'),
     item(t('removeEntry'), () => remove(r)),
+    item(t('moveDrive'), () => moveTo(r), Boolean(r.file && r.status === 'done' && !r.moving)),
     item(t('deleteFile'), () => deleteFile(r), Boolean(r.file && r.status === 'done')),
   );
+  place(m, x, y);
+}
+function place(m, x, y) {
   m.hidden = false;
   const w = m.offsetWidth; const h = m.offsetHeight;
-  m.style.left = `${Math.min(x, window.innerWidth - w - 6)}px`;
+  m.style.left = `${Math.max(6, Math.min(x, window.innerWidth - w - 6))}px`;
   m.style.top = `${Math.min(y, window.innerHeight - h - 6)}px`;
+}
+// 3.16.0: move a finished download to another drive (copy, check the size, delete the original, with progress).
+async function moveTo(r) {
+  const d = await window.kdm.browse(r.folder);
+  if (!d) return;
+  const res = r.job ? await window.kdm.act(r.id, 'moveto', { dir: d }) : await window.kdm.history(r.id, 'move', { dir: d });
+  if (!res || res.status !== 200) flash(t('moveFail', (res && res.data && res.data.error) || (res && res.status) || '?'));
+  await refresh();
+}
+// The quiet toolbar's More menu: everything used now and then.
+function moreMenu() {
+  const m = $('menu');
+  const r = rows.find((x) => x.key === selected);
+  const movable = Boolean(r && r.job && ACTIVE.includes(r.status) && r.status !== 'running');
+  const item = (label, fn, ok = true) => el('button', { type: 'button', disabled: !ok, onclick: () => { m.hidden = true; fn(); } }, label);
+  m.replaceChildren(item(t('grab'), openGrab), item(t('pattern'), openPattern), el('hr'),
+    item(t('import'), async () => { const n = await window.kdm.importList(true); if (n) { flash(t('imported', n)); refresh(); } }),
+    item(t('export'), async () => { const n = await window.kdm.exportList(visible().map((x) => x.url).filter(Boolean)); if (n) flash(t('exported', n)); }),
+    el('hr'), item(t('moveUp'), () => act(r, 'up'), movable), item(t('moveDown'), () => act(r, 'down'), movable));
+  const b = $('b-more').getBoundingClientRect();
+  m.hidden = false;
+  place(m, L === 'ar' ? b.left : b.right - m.offsetWidth, b.bottom + 4);
 }
 function queueMenu(q, x, y) {
   const m = $('menu');
@@ -439,9 +502,7 @@ function queueMenu(q, x, y) {
     item(t('renameQueue'), async () => { const n = await ask(t('renameAsk'), qName(q)); if (n && n.trim()) { queue = await window.kdm.queues('update', q.id, { name: n.trim() }) || queue; draw(); } }),
     item(t('deleteQueue'), async () => { if (await ask(t('confirmDeleteQueue', qName(q)))) { queue = await window.kdm.queues('delete', q.id) || queue; if (filter === `q:${q.id}`) filter = 'q:main'; refresh(); } }, !q.main),
   );
-  m.hidden = false;
-  m.style.left = `${Math.min(x, window.innerWidth - m.offsetWidth - 6)}px`;
-  m.style.top = `${Math.min(y, window.innerHeight - m.offsetHeight - 6)}px`;
+  place(m, x, y);
 }
 async function newQueue() {
   const n = await ask(t('newQueueAsk'), '');
@@ -449,21 +510,20 @@ async function newQueue() {
   const r = await window.kdm.queues('create', '', { name: n.trim() });
   if (r && r.created) { queue = r; filter = `q:${r.created}`; drawSettings(); refresh(); }
 }
-document.addEventListener('click', (e) => { if (!$('menu').contains(e.target)) $('menu').hidden = true; });
+document.addEventListener('click', (e) => { if (!$('menu').contains(e.target) && !$('b-more').contains(e.target)) $('menu').hidden = true; });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { $('menu').hidden = true; if (!$('modal').hidden) $('m-cancel').click(); else { $('grab').hidden = true; $('pat').hidden = true; } }
   if (e.key === 'Enter' && !$('modal').hidden) $('m-ok').click();
   // Delete removes the selected row only from the list itself, never while typing in a box.
-  if (e.key === 'Delete' && $('modal').hidden && $('grab').hidden && $('pat').hidden && !/^(INPUT|SELECT|TEXTAREA)$/.test((e.target && e.target.tagName) || '')) remove(rows.find((x) => x.key === selected));
+  if (e.key === 'Delete' && onPage() && $('modal').hidden && $('grab').hidden && $('pat').hidden && !/^(INPUT|SELECT|TEXTAREA)$/.test((e.target && e.target.tagName) || '')) remove(rows.find((x) => x.key === selected));
 });
 
 /* ---------- settings: categories and scheduler ---------- */
 
-let schedule = {};
 let prefs = {};
 // A short message in the status bar, kept for a few seconds before the queue line comes back.
 let flashUntil = 0;
-function flash(text) { flashUntil = Date.now() + 5000; $('status').textContent = text; }
+function flash(text) { flashUntil = Date.now() + 5000; $('dl-status').textContent = text; }
 function drawSettings() {
   $('cats').replaceChildren(...CATS.map((c) => {
     const dir = (queue.categories || {})[c] || '';
@@ -472,8 +532,11 @@ function drawSettings() {
       el('button', { class: 'btn', type: 'button', onclick: async () => { const d = await window.kdm.browse(dir); if (d) { queue = await window.kdm.config({ categories: { [c]: d } }) || queue; drawSettings(); } } }, t('change')),
       el('button', { class: 'btn', type: 'button', disabled: !dir, onclick: async () => { queue = await window.kdm.config({ categories: { [c]: '' } }) || queue; drawSettings(); } }, t('clear')));
   }));
-  const sq = qObj(curQ()); const sch = sq.schedule || {};
-  $('s-title').textContent = t('schedFor', qName(sq));
+  // The scheduler acts on the queue picked beside its title.
+  const qsel = $('s-queue');
+  if (document.activeElement !== qsel) { const keep = qsel.value || curQ(); qsel.replaceChildren(...queues().map((q) => el('option', { value: q.id }, qName(q)))); qsel.value = queues().some((q) => q.id === keep) ? keep : 'main'; }
+  const sq = qObj(qsel.value || 'main'); const sch = sq.schedule || {};
+  $('s-title').textContent = t('scheduler');
   if (document.activeElement !== $('s-on')) $('s-on').checked = Boolean(sch.on);
   if (document.activeElement !== $('s-time')) $('s-time').value = sch.time || '02:00';
   if (document.activeElement !== $('s-after')) {
@@ -506,11 +569,14 @@ function drawSettings() {
   const snd = prefs.sounds || {};
   $('snd-done').checked = snd.done !== false; $('snd-failed').checked = snd.failed !== false; $('snd-queue').checked = snd.queueDone !== false;
   $('p-notify').checked = prefs.notifyDone !== false;
+  $('p-done-dialog').checked = prefs.doneDialog !== false;
+  $('p-dropbox').checked = Boolean(prefs.dropBox);
+  $('a-test').checked = queue.archiveTest !== false;
   if (document.activeElement !== $('p-proxy')) $('p-proxy').value = queue.proxy || '';
   drawLive();
 }
 
-async function setSched(patch) { queue = await window.kdm.queues('update', curQ(), { schedule: patch }) || queue; drawSettings(); }
+async function setSched(patch) { queue = await window.kdm.queues('update', $('s-queue').value || 'main', { schedule: patch }) || queue; drawSettings(); }
 async function setConfig(patch) { const r = await window.kdm.config(patch); if (r && !r.error) queue = r; drawSettings(); }
 function setExtract(patch) { const x = queue.extract || {}; return setConfig({ extract: { cats: { ...(x.cats || {}) }, deleteAfter: Boolean(x.deleteAfter), ...patch } }); }
 function setGaming(patch) { const g = queue.gaming || {}; return setConfig({ gaming: { on: Boolean(g.on), limit: g.limit == null ? 200 : g.limit, pause: Boolean(g.pause), ...patch } }); }
@@ -655,38 +721,77 @@ function patPreview() {
   }, 250);
 }
 
+/* ---------- 3.16.0 settings: site logins, start without the window ---------- */
+
+async function drawLogins() {
+  const r = await window.kdm.logins('list');
+  const list = (r && r.data && Array.isArray(r.data.logins)) ? r.data.logins : [];
+  $('login-list').replaceChildren(...(list.length ? list.map((x) => el('div', { class: 'unf-row' },
+    el('span', { dir: 'ltr' }, `${x.host} · ${x.user}`),
+    el('button', { class: 'btn', type: 'button', onclick: async () => { await window.kdm.logins('delete', { id: x.id }); drawLogins(); } }, t('removeIt'))))
+    : [el('div', { class: 'muted small' }, t('loginNone'))]));
+}
+async function addLogin() {
+  const host = $('lg-host').value.trim(); const user = $('lg-user').value.trim(); const password = $('lg-pass').value;
+  const note = $('lg-note');
+  if (!host || !user || !password) { note.className = 'err small'; note.textContent = t('loginBad'); return; }
+  $('lg-pass').value = '';
+  const r = await window.kdm.logins('add', { host, user, password });
+  if (r && r.status === 200) { note.className = 'muted small'; note.textContent = t('loginAdded', (r.data && r.data.host) || host); $('lg-host').value = ''; $('lg-user').value = ''; }
+  else { note.className = 'err small'; note.textContent = t('loginFail', (r && r.data && r.data.error) || (r && r.status) || '?'); }
+  drawLogins();
+}
+async function drawSilent() {
+  const list = (await window.kdm.rules('list')) || [];
+  $('silent-list').replaceChildren(...(list.length ? list.map((x, i) => el('div', { class: 'unf-row' },
+    el('span', {}, t(x.type === 'host' ? 'silentHost' : 'silentExt', x.value)),
+    el('button', { class: 'btn', type: 'button', onclick: async () => { await window.kdm.rules('remove', i); drawSilent(); } }, t('removeIt'))))
+    : [el('div', { class: 'muted small' }, t('silentNone'))]));
+}
+async function setPrefs(patch) { const p = await window.kdm.prefs(patch); if (p) prefs = p; drawSettings(); }
+
 function applyLang() {
   document.documentElement.lang = L;
+  document.documentElement.dir = L === 'ar' ? 'rtl' : 'ltr';
   document.body.classList.toggle('ar', L === 'ar');
   for (const n of document.querySelectorAll('[data-t]')) n.textContent = t(n.dataset.t);
   for (const n of document.querySelectorAll('[data-title]')) n.title = t(n.dataset.title);
-  $('search').placeholder = t('search');
-  $('lang').textContent = t('other');
+  $('dl-search').placeholder = t('search');
+  $('lang-toggle').textContent = t('other');
+  $('lang-select').value = L;
+  $('lg-host').placeholder = t('loginHost'); $('lg-user').placeholder = t('loginUser'); $('lg-pass').placeholder = t('loginPass');
+  if (window.I18N) window.I18N.set(L);
   if (!$('grab').hidden) { openGrab(); if (grabbed.length) drawGrabbed(); }
   drawSettings();
   draw();
+  if ($('page-settings').classList.contains('on')) { drawLogins(); drawSilent(); }
 }
+async function setLang(l) { L = await window.kdm.lang(l); applyLang(); }
 
 (async () => {
   const ctx = await window.kdm.init();
   if (!ctx) return;
-  L = ctx.lang; queue = ctx.queue || {}; schedule = ctx.schedule || {}; prefs = { notifyDone: ctx.notifyDone, sounds: ctx.sounds };
-  // Sounds (K2) live in the app's settings: read them once when init does not carry them.
+  L = ctx.lang; queue = ctx.queue || {}; prefs = { notifyDone: ctx.notifyDone, sounds: ctx.sounds, doneDialog: ctx.doneDialog, dropBox: ctx.dropBox };
   if (!ctx.sounds) { const p = await window.kdm.prefs({}); if (p) prefs = { ...prefs, ...p }; }
-  $('search').addEventListener('input', (e) => { search = e.target.value.trim(); draw(); });
+  $('dl-search').addEventListener('input', (e) => { search = e.target.value.trim(); draw(); });
   $('rule-add').addEventListener('click', () => { const cur = rulesDraft || (Array.isArray(queue.speedRules) ? queue.speedRules : []); saveRules([...cur, { from: '09:00', to: '17:00', limit: 500, days: [] }]); });
   $('g-on').addEventListener('change', (e) => setGaming({ on: e.target.checked }));
   $('g-limit-r').addEventListener('change', () => setGaming({ pause: false }));
   $('g-pause-r').addEventListener('change', () => setGaming({ pause: true }));
   $('g-limit').addEventListener('change', (e) => setGaming({ limit: Math.max(0, Math.floor(Number(e.target.value) || 0)) }));
   $('scan-after').addEventListener('change', (e) => setConfig({ scanAfter: e.target.checked }));
+  $('a-test').addEventListener('change', (e) => setConfig({ archiveTest: e.target.checked }));
   $('x-delete').addEventListener('change', (e) => setExtract({ deleteAfter: e.target.checked }));
   $('snd-done').addEventListener('change', (e) => setSounds({ done: e.target.checked }));
   $('snd-failed').addEventListener('change', (e) => setSounds({ failed: e.target.checked }));
   $('snd-queue').addEventListener('change', (e) => setSounds({ queueDone: e.target.checked }));
+  $('p-notify').addEventListener('change', (e) => setPrefs({ notifyDone: e.target.checked }));
+  $('p-done-dialog').addEventListener('change', (e) => setPrefs({ doneDialog: e.target.checked }));
+  $('p-dropbox').addEventListener('change', (e) => setPrefs({ dropBox: e.target.checked }));
+  $('lg-add').addEventListener('click', addLogin);
+  $('lg-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') addLogin(); });
   // K1 grab from a site.
   const closeGrab = () => { $('grab').hidden = true; };
-  $('b-grab').addEventListener('click', openGrab);
   $('g-cancel').addEventListener('click', closeGrab);
   $('g-find').addEventListener('click', findLinks);
   $('g-url').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); findLinks(); } });
@@ -697,14 +802,10 @@ function applyLang() {
   });
   // K8 batch pattern.
   const closePat = () => { $('pat').hidden = true; };
-  $('b-pattern').addEventListener('click', openPattern);
   $('p-cancel').addEventListener('click', closePat);
   $('p-pat').addEventListener('input', patPreview);
   $('p-pat').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('p-add').disabled) { e.preventDefault(); $('p-add').click(); } });
   $('p-add').addEventListener('click', () => addBatch({ pattern: $('p-pat').value.trim(), queue: $('p-queue').value, later: !$('p-now').checked }, $('p-count'), closePat));
-  $('b-export').addEventListener('click', async () => { const n = await window.kdm.exportList(visible().map((r) => r.url).filter(Boolean)); if (n) flash(t('exported', n)); });
-  $('b-import').addEventListener('click', async () => { const n = await window.kdm.importList(true); if (n) { flash(t('imported', n)); refresh(); } });
-  $('p-notify').addEventListener('change', async (e) => { prefs = await window.kdm.prefs({ notifyDone: e.target.checked }); });
   $('p-proxy-save').addEventListener('click', async () => {
     const v = $('p-proxy').value.trim();
     const r = await window.kdm.config({ proxy: v });
@@ -722,13 +823,19 @@ function applyLang() {
   $('b-resume').addEventListener('click', () => { const r = sel(); if (r && r.status === 'queued' && r.later) act(r, 'later', { later: false }); else act(r, 'resume'); });
   $('b-pause').addEventListener('click', () => act(sel(), 'pause'));
   $('b-delete').addEventListener('click', () => remove(sel()));
-  $('b-up').addEventListener('click', () => act(sel(), 'up'));
-  $('b-down').addEventListener('click', () => act(sel(), 'down'));
-  $('b-settings').addEventListener('click', () => { $('settings').hidden = !$('settings').hidden; });
-  $('lang').addEventListener('click', async () => { L = await window.kdm.lang(L === 'ar' ? 'en' : 'ar'); applyLang(); });
+  $('b-refresh').addEventListener('click', () => { const r = sel(); if (r) refreshLink(r); });
+  $('b-more').addEventListener('click', () => { if ($('menu').hidden) moreMenu(); else $('menu').hidden = true; });
+  $('lang-toggle').addEventListener('click', () => setLang(L === 'ar' ? 'en' : 'ar'));
+  $('lang-select').addEventListener('change', (e) => setLang(e.target.value));
+  window.kdm.onLang((l) => { if (l !== L) { L = l; applyLang(); } });
+  $('s-queue').addEventListener('change', () => drawSettings());
   $('s-on').addEventListener('change', (e) => setSched({ on: e.target.checked }));
   $('s-time').addEventListener('change', (e) => setSched({ time: e.target.value }));
   $('s-after').addEventListener('change', (e) => setSched({ after: e.target.value }));
+  // app.js calls these when its pages open.
+  window.onDownloadsPage = () => { refresh(); };
+  window.onSettingsPage = async () => { const q = await window.kdm.init(); if (q) { queue = q.queue || queue; prefs = { ...prefs, notifyDone: q.notifyDone, sounds: q.sounds, doneDialog: q.doneDialog, dropBox: q.dropBox }; } drawSettings(); drawLogins(); drawSilent(); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   applyLang();
   await refresh();
   setInterval(refresh, 1000);

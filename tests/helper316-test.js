@@ -23,8 +23,11 @@ const OUT = path.join(BASE, 'out');
 const LOG = path.join(BASE, 'helper.log');
 const ZIPSRC = path.join(BASE, 'zipsrc');
 const results = [];
+// KD_ONLY=<words>: run only the cases whose name holds them (each case sets up what it needs); a failure then also
+// prints the end of the helper's log.
 const t = async (name, fn) => {
-  try { const r = await fn(); results.push(true); console.log('PASS ', name, r ? `— ${r}` : ''); } catch (e) { results.push(false); console.log('FAIL ', name, '—', e && e.message); }
+  if (process.env.KD_ONLY && !name.includes(process.env.KD_ONLY)) return;
+  try { const r = await fn(); results.push(true); console.log('PASS ', name, r ? `— ${r}` : ''); if (process.env.KD_DEBUG_NET) { try { console.log(fs.readFileSync(LOG, 'utf8').split(/\r?\n/).filter((l) => /probe|network/.test(l)).join('\n')); } catch { /* no log */ } } } catch (e) { results.push(false); console.log('FAIL ', name, '—', e && e.message); if (process.env.KD_ONLY) { try { console.log(fs.readFileSync(LOG, 'utf8').split(/\r?\n/).slice(-40).join('\n')); } catch { /* no log */ } } }
 };
 const assert = (c, m) => { if (!c) throw new Error(m || 'assertion failed'); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

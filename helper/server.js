@@ -1922,11 +1922,15 @@ async function startJob(job) {
     // Dropped connections and busy sites: wait, then try again, keeping any partial file.
     // A lost connection (Wi-Fi gone, the PC slept, the line is down) is waited out for a day, so a download left
     // alone for days carries on when the network is back; a run that went well for 5 minutes starts the count anew.
-    if (!job.cancelled && e.code === 'network' && job.startedAt && Date.now() - job.startedAt > NET_FRESH_RUN) { job.attempts = 0; job.netSince = 0; }
+    if (!job.cancelled && e.code === 'network' && job.startedAt && Date.now() - job.startedAt > NET_FRESH_RUN) { job.attempts = 0; job.netSince = 0; job.netAssumed = false; }
     const netWait = !job.cancelled && e.code === 'network' && Date.now() - (job.netSince || Date.now()) < NET_RETRY_FOR;
     if (!job.cancelled && RETRY_CODES.has(e.code || 'unknown') && (netWait || (job.attempts || 0) < RETRY_DELAYS.length)) {
       job.attempts = (job.attempts || 0) + 1;
       if (e.code === 'network' && !job.netSince) job.netSince = Date.now();
+      // The first lost connection of an outage counts as "the host is down": the first probe that reaches it again
+      // starts the download at once, even when no probe happened to run while it was down (a short outage, a busy
+      // PC). Later failures of the same outage wait their normal time unless a probe sees the host down.
+      if (e.code === 'network' && !job.netAssumed) { job.netDown = true; job.netAssumed = true; }
       const delay = e.code === 'network' ? NET_DELAYS[Math.min(job.attempts, NET_DELAYS.length) - 1] : RETRY_DELAYS[job.attempts - 1];
       const of = e.code === 'network' ? '' : ` of ${RETRY_DELAYS.length}`;
       Object.assign(job, { status: 'queued', stage: 'retry', percent: job.option.kind === 'file' ? job.percent : 0, speed: 0, eta: 0, proc: null, file: '', notBefore: Date.now() + delay, extra: `retry ${job.attempts}${of} in ${delay / 1000}s (${mask(e.message).slice(0, 80)})` });
@@ -2211,13 +2215,13 @@ function pauseJob(job) {
 function resumeJob(job, { keepLater } = {}) {
   // Resumed while aria2 is still finishing its last write: it goes on as soon as that one is gone.
   if (pausingNow(job)) {
-    Object.assign(job, { pausing: false, requeue: true, attempts: 0, netSince: 0, notBefore: 0, extra: '', queuePaused: false });
+    Object.assign(job, { pausing: false, requeue: true, attempts: 0, netSince: 0, netAssumed: false, notBefore: 0, extra: '', queuePaused: false });
     if (!keepLater) job.later = false;
     return true;
   }
   if (job.status !== 'paused' && job.status !== 'error') return false;
   if (job.partialDir) forgetUnfinished(job.partialDir);
-  Object.assign(job, { status: 'queued', stage: 'prepare', error: '', errorCode: '', space: null, cancelled: false, pausing: false, attempts: 0, netSince: 0, notBefore: 0, extra: '', queuePaused: false });
+  Object.assign(job, { status: 'queued', stage: 'prepare', error: '', errorCode: '', space: null, cancelled: false, pausing: false, attempts: 0, netSince: 0, netAssumed: false, notBefore: 0, extra: '', queuePaused: false });
   // Resume pressed by the user starts it now; the queue resuming its own items keeps them in the queue.
   if (!keepLater) job.later = false;
   pump();
@@ -2406,17 +2410,20 @@ function probeWaiting() {
     if (!groups.has(key)) groups.set(key, { ...t, list: [] });
     groups.get(key).list.push(j);
   }
+  if (process.env.KD_DEBUG_NET && groups.size === 0) { const w = [...jobs.values()].filter((j) => j.status === 'queued' && j.stage === 'retry'); if (w.length) console.log(`probe: none of ${w.length} waiting (${w.map((j) => `net=${Boolean(j.netSince)} in=${j.notBefore - now}`).join(', ')})`); }
   for (const [key, g] of groups) {
-    if (probing.has(key)) continue;
+    if (probing.has(key)) { if (process.env.KD_DEBUG_NET) console.log(`probe ${key} still running`); continue; }
     probing.add(key);
+    const at = Date.now();
     probeHost(g.host, g.port).then((ok) => {
       probing.delete(key);
+      if (process.env.KD_DEBUG_NET) console.log(`probe ${key} ${ok ? 'up' : 'down'} in ${Date.now() - at} ms (${g.list.map((j) => `${j.id} down=${Boolean(j.netDown)}`).join(', ')})`);
       let woke = 0;
       for (const j of g.list) {
-        if (!ok) { j.netDown = true; continue; }
+        if (!ok) { if (!j.netDown) console.log(`network: ${key} does not answer; ${j.id} waits for it`); j.netDown = true; continue; }
         if (j.netDown && j.status === 'queued' && j.stage === 'retry') { j.netDown = false; j.notBefore = 0; j.extra = 'the connection is back'; woke += 1; }
       }
-      if (woke) pump();
+      if (woke) { console.log(`network: ${key} answers again; ${woke} download(s) go on`); pump(); }
     });
   }
 }

@@ -15,7 +15,7 @@ const T = {
     loginHost: 'site, e.g. files.example.com', loginUser: 'user name', loginPass: 'password', loginNone: 'No logins saved.', loginBad: 'Write the site, the user name and the password.', loginAdded: (h) => `Saved for ${h}.`, loginFail: (e) => `Not saved: ${e}`,
     silentTitle: 'Start without the window', silentHelp: 'Sites and file types for which a download starts right away, without the Save-as window, in the usual folder. Chosen in the download window.', silentNone: 'None yet. Tick "Next time start right away" in a download window to add one.', silentHost: (h) => `Every file from ${h}`, silentExt: (x) => `Every .${x} file`, removeIt: 'Remove',
     moveDrive: 'Move to another drive…', moveAsk: 'Pick the folder to move it to', moving: (p, d) => `Moving ${p}% to ${d}`, moveFail: (e) => `Move failed: ${e}`, moved: (d) => `Moved to ${d}.`,
-    rep: (n, d, f) => `${n}: ${d} done, ${f} failed`, pause: 'Pause', delete: 'Delete', moveUp: 'Move up', moveDown: 'Move down',
+    rep: (n, d, f) => `${n}: ${d} done, ${f} failed`, missing: 'File missing', pause: 'Pause', delete: 'Delete', moveUp: 'Move up', moveDown: 'Move down',
     atOnce: 'At once', conns: 'Connections', connsTitle: 'Connections for one file. Fewer is kinder to a slow line or a strict site.', limit: 'Speed limit', settings: 'Settings', startQueue: '▶ Start queue', stopQueue: '■ Stop queue',
     cats: { all: 'All downloads', video: 'Video', music: 'Music', programs: 'Programs', compressed: 'Compressed', documents: 'Documents', other: 'Other' },
     statusGroup: 'Status', unfinished: 'Unfinished', finished: 'Finished', queue: 'Queue (later)',
@@ -77,7 +77,7 @@ const T = {
     loginHost: 'الموقع، زي files.example.com', loginUser: 'اسم المستخدم', loginPass: 'الباسورد', loginNone: 'مفيش حسابات محفوظة.', loginBad: 'اكتب الموقع واسم المستخدم والباسورد.', loginAdded: (h) => `اتحفظ لـ ${h}.`, loginFail: (e) => `ما اتحفظش: ${e}`,
     silentTitle: 'ابدأ من غير الشباك', silentHelp: 'مواقع وأنواع ملفات التحميل بيبدأ فيها على طول من غير شباك الحفظ، في الفولدر العادي. بتختارها من شباك التحميل.', silentNone: 'لسه مفيش. علّم على "المرة الجاية ابدأ على طول" في شباك تحميل عشان تضيف.', silentHost: (h) => `كل ملف من ${h}`, silentExt: (x) => `كل ملف .${x}`, removeIt: 'شيل',
     moveDrive: 'انقله لهارد تاني…', moveAsk: 'اختار الفولدر اللي هيتنقل له', moving: (p, d) => `بيتنقل ${p}% لـ ${d}`, moveFail: (e) => `النقل فشل: ${e}`, moved: (d) => `اتنقل لـ ${d}.`,
-    rep: (n, d, f) => `${n}: ${d} خلص، ${f} فشل`, pause: 'إيقاف مؤقت', delete: 'مسح', moveUp: 'لفوق', moveDown: 'لتحت',
+    rep: (n, d, f) => `${n}: ${d} خلص، ${f} فشل`, missing: 'الملف مش موجود', pause: 'إيقاف مؤقت', delete: 'مسح', moveUp: 'لفوق', moveDown: 'لتحت',
     atOnce: 'مع بعض', conns: 'الاتصالات', connsTitle: 'عدد الاتصالات للملف الواحد. الأقل أريح لخط بطيء أو موقع بيزعل.', limit: 'حد السرعة', settings: 'الإعدادات', startQueue: '▶ شغّل الطابور', stopQueue: '■ وقّف الطابور',
     cats: { all: 'كل التحميلات', video: 'فيديو', music: 'صوت', programs: 'برامج', compressed: 'مضغوطة', documents: 'مستندات', other: 'تاني' },
     statusGroup: 'الحالة', unfinished: 'ما خلصتش', finished: 'خلصت', queue: 'الطابور (بعدين)',
@@ -231,7 +231,9 @@ const inFilter = (r) => {
   if (filter === 'running') return r.status === 'running';
   if (CATS.includes(filter)) return r.category === filter;
   if (filter === 'unfinished') return ACTIVE.includes(r.status);
-  if (filter === 'finished') return r.status === 'done' || r.status === 'missing';
+  // A finished download whose file was deleted or moved outside the app is listed (All, its category) but not
+  // counted as Finished.
+  if (filter === 'finished') return r.status === 'done';
   if (filter === 'queue') return r.later && ACTIVE.includes(r.status);
   if (filter.startsWith('q:')) return r.job && ACTIVE.includes(r.status) && r.queue === filter.slice(2);
   return true;
@@ -250,7 +252,7 @@ function sorted(list) {
 
 function stText(r) {
   if (r.moving) return t('moving', Math.floor(r.moving.percent || 0), r.moving.to || '');
-  if (r.status === 'missing') return '—';
+  if (r.status === 'missing') return t('missing');
   if (r.status === 'queued' && r.later) return `${t('st.later')} · ${qName(qObj(r.queue))}`;
   if (r.status === 'queued' && r.stage === 'retry') return t('st.retry');
   if (r.pausing || r.diskBusy) return t(r.pausing ? 'st.pausing' : 'st.diskBusy');
@@ -299,7 +301,7 @@ function drawRows() {
   $('empty').hidden = list.length > 0 && !offline;
   $('empty').textContent = offline ? t('offline') : search ? t('noMatch', search) : t('empty');
   $('rows').replaceChildren(...list.map((r) => {
-    const fill = el('i', { class: r.status === 'paused' ? 'paused' : r.status === 'error' ? 'error' : r.status === 'done' ? 'done' : '' });
+    const fill = el('i', { class: r.status === 'paused' ? 'paused' : r.status === 'error' ? 'error' : r.status === 'done' ? 'done' : r.status === 'missing' ? 'paused' : '' });
     fill.style.width = `${r.pct}%`;
     const tr = el('tr', {
       class: selected === r.key ? 'sel' : '', draggable: r.job && ACTIVE.includes(r.status) ? 'true' : false,

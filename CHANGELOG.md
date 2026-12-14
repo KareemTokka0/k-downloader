@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.16.1 (2026-12-14)
+- A finished download whose file was deleted or moved outside the app says **File missing** in the Downloads list
+  (it said "—") and is no longer counted under Finished; it still shows under All and its category.
+- **Back by itself after a short outage.** A download that lost its connection now starts again as soon as its site
+  answers, even when the outage was too short for the 5-second check to see the site down (on a busy PC this was
+  missed, and the download waited for its next retry).
+- The 3.16 helper test can run one case alone (`KD_ONLY`), and `KD_DEBUG_NET` logs every network check.
+
 ## 3.16.0 (2026-12-14)
 - **One window.** The Downloads manager is no longer a separate window: **Downloads** is the app's first page, with the
   link box at the top, the list below it and its filters and queues in the sidebar, beside Links, Browser, Images,

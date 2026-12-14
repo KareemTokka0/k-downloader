@@ -233,6 +233,7 @@ td.name .marks:empty { display: none; }
 body.ar .prog i { margin-inline-start: 0; }
 .prog i.paused { background: #6b7280; } .prog i.error { background: #991b1b; } .prog i.done { background: #166534; }
 .prog span { position: absolute; inset: 0; text-align: center; font-size: 11px; line-height: 16px; color: #fff; }
+.st-missing { color: var(--muted); font-style: italic; }
 .st-error { color: #f87171; } .st-done { color: #86efac; } .st-paused { color: var(--muted); } .st-later { color: #fbbf24; }
 .mark { flex: none; margin-inline-start: 6px; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 16px; background: #26282d; color: var(--muted); font-weight: 600; }
 .mark.ok { background: #0f2e22; color: #86efac; }

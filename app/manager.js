@@ -11,7 +11,7 @@ const path = require('path');
 const { classify } = require('./clipwatch.js');
 const { createSounds, normalize: soundPrefs } = require('./sounds.js');
 
-const ACTIONS = ['pause', 'resume', 'cancel', 'restart', 'up', 'down', 'limit', 'later', 'remove', 'reveal', 'queue'];
+const ACTIONS = ['pause', 'resume', 'cancel', 'restart', 'up', 'down', 'limit', 'later', 'remove', 'reveal', 'queue', 'url'];
 const QID = /^(main|q[a-z0-9]{6,12})$/;
 
 module.exports = function createManager({ api, getSettings, saveSettings, icon, showDownload, log }) {

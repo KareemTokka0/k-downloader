@@ -29,6 +29,8 @@ const T = {
     scanRunning: 'Scanning with Windows Defender…', scanClean: '✅ Clean', scanInfected: '⚠️ Virus found and quarantined',
     scanSkipped: 'Not scanned (Windows Defender is not on this PC)', scanError: 'The scan did not finish',
     extractedTo: (d) => `Extracted to ${d}`, extractFailed: (e) => `Could not extract: ${e}`, openIt: 'Open',
+    refreshText: 'Copy a fresh link of the same file from the site (or the page that gave it) and paste it here: the download goes on from where it is, with the new link.',
+    refreshLinkBtn: 'Refresh link…', early: (d, s) => `Already downloading while you choose: ${d}${s ? ` · ${s}/s` : ''}. It goes on in the folder you pick.`,
     expiredText: 'The site\'s link expired in the middle. Copy a fresh link of the same file from the site and paste it here: the download goes on from where it stopped.',
     newUrlPlace: 'Paste the new link here', refreshLink: 'Refresh link', refreshing: 'Checking the new link…',
     urlBad: 'This is not a web link (it starts with http:// or https://).',
@@ -62,6 +64,8 @@ const T = {
     scanRunning: 'بيفحص بـ Windows Defender…', scanClean: '✅ نضيف', scanInfected: '⚠️ فيه فيروس واتحجز',
     scanSkipped: 'ما اتفحصش (Windows Defender مش موجود على الجهاز)', scanError: 'الفحص ما كملش',
     extractedTo: (d) => `اتفك في ${d}`, extractFailed: (e) => `ما اتفكش: ${e}`, openIt: 'افتح',
+    refreshText: 'انسخ رابط جديد لنفس الملف من الموقع (أو الصفحة اللي جابته) والصقه هنا: التحميل هيكمّل من مكانه بالرابط الجديد.',
+    refreshLinkBtn: 'حدّث الرابط…', early: (d, s) => `بيحمّل من دلوقتي وانت بتختار: ${d}${s ? ` · ${s}/ث` : ''}. هيكمّل في الفولدر اللي هتختاره.`,
     expiredText: 'رابط الموقع انتهى في النص. انسخ رابط جديد لنفس الملف من الموقع والصقه هنا: التحميل هيكمّل من مكان ما وقف.',
     newUrlPlace: 'الصق الرابط الجديد هنا', refreshLink: 'حدّث الرابط', refreshing: 'بيشيك على الرابط الجديد…',
     urlBad: 'ده مش رابط (لازم يبدأ بـ http:// أو https://).',
@@ -82,6 +86,7 @@ let overwrite = false; // the user chose to replace a file of the same name
 let dupFor = '';
 let target = ''; // the folder chosen in the progress window for Try again / Resume (empty = where it was)
 let diskAt = 0;
+let linkOpen = false; // "Refresh link…" was clicked: the box for a new link stays open
 const t = (k, ...a) => { const v = T[L][k]; return typeof v === 'function' ? v(...a) : v || k; };
 
 // In Arabic a size keeps its own left-to-right order ("24 MB", not "MB 24").
@@ -366,8 +371,11 @@ function renderProgress() {
   if (j.status === 'error') err.textContent = j.space ? t('spaceErr', bytes(j.space.need), j.space.drive, bytes(j.space.free)) : (j.error || t('error'));
   // K7: the file host's link died mid-download; a fresh link of the same file continues it.
   const expired = j.status === 'error' && Boolean(j.expired);
-  if (!expired && !$('expired').hidden) { $('new-url-note').hidden = true; $('new-url').value = ''; }
-  $('expired').hidden = !expired;
+  if (['done', 'cancelled'].includes(j.status) || j.kind !== 'file') linkOpen = false;
+  const linkBox = expired || linkOpen;
+  if (!linkBox && !$('expired').hidden) { $('new-url-note').hidden = true; $('new-url').value = ''; }
+  $('expired').hidden = !linkBox;
+  $('expired-text').textContent = t(expired ? 'expiredText' : 'refreshText');
   drawChecks(j);
   if (stopped) {
     if (!drives.length && j.drives) drives = j.drives;
@@ -384,6 +392,10 @@ function renderProgress() {
   }
   const file = j.kind === 'file';
   const b = [];
+  // Like IDM: a new link for the same file at any time, not only when the old one expired.
+  if (file && ['running', 'queued', 'paused', 'error'].includes(j.status) && !(j.status === 'error' && j.expired)) {
+    b.push(button(t('refreshLinkBtn'), () => { linkOpen = !linkOpen; renderProgress(); if (linkOpen) $('new-url').focus(); }, linkOpen ? 'btn on' : 'btn'));
+  }
   if (j.status === 'running' || j.status === 'queued') {
     b.push(button(t('cancel'), () => { if (confirm(t('confirmCancel'))) act('cancel'); }));
     if (file) b.push(button(t('pause'), () => act('pause')));
@@ -431,7 +443,7 @@ async function refreshLink() {
   $('new-url-go').disabled = true;
   const r = await window.kdw.refreshUrl(url);
   $('new-url-go').disabled = false;
-  if (r && r.status === 200) { note.hidden = true; $('new-url').value = ''; await poll(); return; }
+  if (r && r.status === 200) { note.hidden = true; $('new-url').value = ''; linkOpen = false; await poll(); return; }
   note.className = 'note small-note err';
   const d = (r && r.data) || {};
   if (r && r.status === 409) note.textContent = t('sizeDiffers', d.size ? bytes(d.size) : '?', bytes((job && (job.total || job.size)) || 0));
@@ -476,11 +488,22 @@ function render() {
   if (mode === 'ask') renderAsk(); else renderProgress();
 }
 
+// Like IDM, a file starts downloading while this window waits for an answer: it says how much has arrived.
+let earlyTimer = null;
+async function pollEarly() {
+  if (mode !== 'ask') { clearInterval(earlyTimer); earlyTimer = null; return; }
+  const j = await window.kdw.job().catch(() => null);
+  const got = j && j.total ? (j.total * (j.percent || 0)) / 100 : 0;
+  $('early').hidden = !(got > 0 || (j && j.speed > 0));
+  if (!$('early').hidden) $('early').textContent = t('early', bytes(got), j.speed ? bytes(j.speed) : '');
+}
+
 function show() {
   $('ask').hidden = mode !== 'ask';
   $('progress').hidden = mode !== 'progress';
   render();
   if (mode === 'progress' && !timer) { poll(); timer = setInterval(poll, 1000); }
+  if (mode === 'ask' && !earlyTimer && ctx && ctx.params && ctx.params.kind === 'file') earlyTimer = setInterval(pollEarly, 1000);
 }
 
 (async () => {

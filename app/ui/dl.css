@@ -23,6 +23,7 @@ select.field { padding: 4px 8px; }
 .btn:hover { background: #30333a; }
 .btn.primary { border-color: var(--mid); background: var(--mid); color: #fff; }
 .btn.primary:hover { background: #166534; }
+.btn.on { border-color: #86efac; color: #86efac; }
 .btn:disabled { opacity: .45; cursor: default; }
 .link { padding: 2px 6px; border: 1px solid var(--line2); border-radius: 6px; background: none; color: #86efac; font-size: 12px; }
 .drives { display: flex; flex-wrap: wrap; gap: 6px; }

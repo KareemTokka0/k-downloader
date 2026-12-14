@@ -48,6 +48,8 @@ K Downloader also downloads plain files the way a download manager does: 16 para
 - **From Chrome:** install the extension in `extension\` (in the app: Settings, **Open folder**). Open `chrome://extensions`, turn on **Developer mode**, press **Load unpacked** and pick that folder. Then click the K icon in Chrome and press **Connect**. The extension also puts the **Download** button on video pages, so OrangeMonkey and the userscript are no longer needed. Files you download in Chrome go through K Downloader, and a right-click gives **Download with K Downloader** on links, images and videos, and **Open K Downloader on this page** anywhere. The switch in the popup turns capturing off. Files that only exist behind a login (cPanel logs, Drive exports, a client's portal) work too: the extension passes the page's cookies for that one link to the helper on this PC, nowhere else. If the helper still cannot get a file, Chrome saves it the normal way and tells you. After an update, press the reload arrow on the extension's card in `chrome://extensions` (version 1.2 asks once to allow the new site access).
 - **From Claude Code:** the `download_file` tool.
 
+Like a download manager, a file from the browser starts downloading as soon as its window appears; the folder and name you pick there apply to what has already arrived. **Refresh link…** (in the download window, or a right-click in the Downloads manager) takes a fresh link of the same file at any time and goes on from where it is. **Connections** in the manager's toolbar sets how many connections one file uses (16 by default).
+
 Chrome keeps the extension only while its folder stays where it is.
 
 ## Subtitles from speech (AI, on this PC)

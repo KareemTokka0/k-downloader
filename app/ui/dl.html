@@ -33,6 +33,7 @@
   <div class="lbl" data-t="drives"></div>
   <div id="drives" class="drives"></div>
   <div id="space" class="note"></div>
+  <div id="early" class="note ok" hidden></div>
   <div id="dup" class="dup" hidden>
     <div class="note err" data-t="dupText"></div>
     <div class="row small-gap">
@@ -70,7 +71,7 @@
   </div>
   <div id="error" class="note err" hidden></div>
   <div id="expired" class="expired" hidden>
-    <div class="note" data-t="expiredText"></div>
+    <div id="expired-text" class="note"></div>
     <div class="row">
       <input id="new-url" class="field grow" spellcheck="false" autocomplete="off" dir="ltr">
       <button id="new-url-go" class="btn primary" type="button" data-t="refreshLink"></button>

@@ -5,7 +5,7 @@
 const T = {
   en: {
     other: 'عربي', resume: 'Resume', pause: 'Pause', delete: 'Delete', moveUp: 'Move up', moveDown: 'Move down',
-    atOnce: 'At once', limit: 'Speed limit', settings: 'Settings', startQueue: '▶ Start queue', stopQueue: '■ Stop queue',
+    atOnce: 'At once', conns: 'Connections', connsTitle: 'Connections for one file. Fewer is kinder to a slow line or a strict site.', limit: 'Speed limit', settings: 'Settings', startQueue: '▶ Start queue', stopQueue: '■ Stop queue',
     cats: { all: 'All downloads', video: 'Video', music: 'Music', programs: 'Programs', compressed: 'Compressed', documents: 'Documents', other: 'Other' },
     statusGroup: 'Status', unfinished: 'Unfinished', finished: 'Finished', queue: 'Queue (later)',
     queuesGroup: 'Queues', mainQueue: 'Main queue', newQueue: '+ New queue', newQueueAsk: 'Name of the new queue:', renameAsk: 'New name for the queue:',
@@ -19,6 +19,8 @@ const T = {
     addQueue: 'Add to queue (later)', removeQueue: 'Remove from queue (start now)', speedLimit: 'Speed limit…', removeEntry: 'Delete from the list', deleteFile: 'Delete the file (Recycle Bin)',
     confirmCancel: (n) => `Cancel and remove "${n}"? The part already downloaded is deleted.`, confirmEntry: (n) => `Remove "${n}" from the list? The file stays.`,
     confirmFile: (n) => `Move "${n}" to the Recycle Bin and remove it from the list?`,
+    refreshLink: 'Refresh link…', refreshAsk: (n) => `A fresh link of "${n}" (copy it again from the site). The download goes on from where it is:`,
+    refreshOk: 'New link taken: the download goes on.', refreshBad: 'This link is not a web address.', refreshSize: (a, b) => `That link is another file (${a}, this one is ${b}). The old link was kept.`, refreshFail: (e) => `The new link was not taken: ${e}`,
     limitAsk: (n) => `Speed limit for "${n}" in KB/s (0 = no limit):`, ok: 'OK', cancel: 'Cancel',
     catFolders: 'Save folder per category', catHelp: 'Files caught from the browser or copied links go to their category\'s folder (outside projects). Empty = the usual Downloads folder.',
     change: 'Change', clear: 'Clear', usual: 'The usual folder',
@@ -56,7 +58,7 @@ const T = {
   },
   ar: {
     other: 'English', resume: 'كمّل', pause: 'إيقاف مؤقت', delete: 'مسح', moveUp: 'لفوق', moveDown: 'لتحت',
-    atOnce: 'مع بعض', limit: 'حد السرعة', settings: 'الإعدادات', startQueue: '▶ شغّل الطابور', stopQueue: '■ وقّف الطابور',
+    atOnce: 'مع بعض', conns: 'الاتصالات', connsTitle: 'عدد الاتصالات للملف الواحد. الأقل أريح لخط بطيء أو موقع بيزعل.', limit: 'حد السرعة', settings: 'الإعدادات', startQueue: '▶ شغّل الطابور', stopQueue: '■ وقّف الطابور',
     cats: { all: 'كل التحميلات', video: 'فيديو', music: 'صوت', programs: 'برامج', compressed: 'مضغوطة', documents: 'مستندات', other: 'تاني' },
     statusGroup: 'الحالة', unfinished: 'ما خلصتش', finished: 'خلصت', queue: 'الطابور (بعدين)',
     queuesGroup: 'الطوابير', mainQueue: 'الطابور الرئيسي', newQueue: '+ طابور جديد', newQueueAsk: 'اسم الطابور الجديد:', renameAsk: 'الاسم الجديد للطابور:',
@@ -70,6 +72,8 @@ const T = {
     addQueue: 'حطّه في الطابور (بعدين)', removeQueue: 'طلّعه من الطابور (ابدأ دلوقتي)', speedLimit: 'حد السرعة…', removeEntry: 'امسحه من القايمة', deleteFile: 'امسح الملف (سلة المحذوفات)',
     confirmCancel: (n) => `تلغي "${n}" وتمسحه؟ الجزء اللي اتنزّل هيتمسح.`, confirmEntry: (n) => `تمسح "${n}" من القايمة؟ الملف هيفضل موجود.`,
     confirmFile: (n) => `تبعت "${n}" لسلة المحذوفات وتمسحه من القايمة؟`,
+    refreshLink: 'حدّث الرابط…', refreshAsk: (n) => `رابط جديد لـ "${n}" (انسخه تاني من الموقع). التحميل هيكمّل من مكانه:`,
+    refreshOk: 'الرابط الجديد اتاخد: التحميل مكمّل.', refreshBad: 'ده مش رابط موقع.', refreshSize: (a, b) => `الرابط ده لملف تاني (${a}، والملف ده ${b}). فضل الرابط القديم.`, refreshFail: (e) => `الرابط الجديد ما اتاخدش: ${e}`,
     limitAsk: (n) => `حد السرعة لـ "${n}" بالكيلوبايت في الثانية (0 = من غير حد):`, ok: 'تمام', cancel: 'إلغاء',
     catFolders: 'فولدر لكل تصنيف', catHelp: 'الملفات اللي بتتمسك من المتصفح أو الروابط المنسوخة بتروح فولدر تصنيفها (برّه المشاريع). فاضي = فولدر التحميلات العادي.',
     change: 'غيّر', clear: 'امسح', usual: 'الفولدر العادي',
@@ -307,6 +311,7 @@ function drawBar() {
   $('q-toggle').textContent = `${cq.running ? t('stopQueue') : t('startQueue')}${cq.main ? '' : ` · ${qName(cq)}`}`;
   $('q-toggle').className = `btn ${cq.running ? 'stop' : 'primary'}`;
   if (document.activeElement !== $('max')) $('max').value = String(cq.maxParallel || 3);
+  if (document.activeElement !== $('conns')) $('conns').value = String(queue.connections || 16);
   if (document.activeElement !== $('limit')) $('limit').value = String(queue.speedLimit || 0);
   const r = rows.find((x) => x.key === selected);
   const can = (fn) => Boolean(r && r.job && fn(r));
@@ -384,6 +389,20 @@ async function setLimit(r) {
   await act(r, 'limit', { kbps: kb });
 }
 
+// Like IDM's "Refresh download address": a fresh link for the same file, at any time; the parts are kept.
+async function refreshLink(r) {
+  const v = await ask(t('refreshAsk', r.name), '');
+  if (v === null || !String(v).trim()) return;
+  const url = String(v).trim();
+  if (!/^https?:\/\/\S+$/i.test(url)) { flash(t('refreshBad')); return; }
+  const res = await window.kdm.act(r.id, 'url', { url });
+  const d = (res && res.data) || {};
+  if (res && res.status === 200) flash(t('refreshOk'));
+  else if (res && res.status === 409 && d.error === 'size') flash(t('refreshSize', d.size ? bytes(d.size) : '?', bytes(r.size || 0)));
+  else flash(t('refreshFail', d.error || (res && res.status) || '?'));
+  await refresh();
+}
+
 function menu(r, x, y) {
   const m = $('menu');
   const item = (label, fn, ok = true) => el('button', { type: 'button', disabled: !ok, onclick: () => { m.hidden = true; fn(); } }, label);
@@ -401,6 +420,7 @@ function menu(r, x, y) {
     item(t('moveUp'), () => act(r, 'up'), active && r.status !== 'running'),
     item(t('moveDown'), () => act(r, 'down'), active && r.status !== 'running'),
     item(t('speedLimit'), () => setLimit(r), r.job && r.kind === 'file' && active),
+    item(t('refreshLink'), () => refreshLink(r), r.job && r.kind === 'file' && ['running', 'queued', 'paused', 'error'].includes(r.status)),
     ...(r.job && active && r.status !== 'running' ? [el('hr'), ...queues().filter((q) => !(r.later && q.id === r.queue)).map((q) => item(t('moveTo', qName(q)), () => act(r, 'queue', { queue: q.id })))] : []),
     el('hr'),
     item(t('removeEntry'), () => remove(r)),
@@ -691,6 +711,9 @@ function applyLang() {
     if (r && r.error) $('p-proxy-note').textContent = t('proxyBad');
     else { queue = r || queue; $('p-proxy-note').textContent = t('proxySaved'); }
   });
+  // Connections for one file (IDM's "Max. connections number"): fewer is kinder to a slow line or a strict site.
+  $('conns').replaceChildren(...[1, 2, 4, 8, 16].map((n) => el('option', { value: String(n) }, String(n))));
+  $('conns').addEventListener('change', async (e) => { queue = await window.kdm.config({ connections: Number(e.target.value) }) || queue; refresh(); });
   $('max').replaceChildren(...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => el('option', { value: String(n) }, String(n))));
   $('max').addEventListener('change', async (e) => { const n = Number(e.target.value); queue = (curQ() === 'main' ? await window.kdm.config({ maxParallel: n }) : await window.kdm.queues('update', curQ(), { maxParallel: n })) || queue; refresh(); });
   $('limit').addEventListener('change', async (e) => { queue = await window.kdm.config({ speedLimit: Math.max(0, Math.floor(Number(e.target.value) || 0)) }) || queue; refresh(); });

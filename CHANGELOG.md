@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.15.4 (2026-12-14)
+- **Big files on a hard disk start at once.** A 20 GB file on D: (a hard disk) stood on "Preparing space on the disk"
+  for more than 30 s with no data, because each of the 16 connections wrote far into the file and Windows first
+  filled the gap with zeros. Big files are now taken in order, in 8 MB pieces, so the writes stay near the front:
+  speed shows after about 1 s and never stops for more than about 1 s. Two big downloads on the same disk no longer
+  slow each other down this way.
+- **Cancel works at once in every state.** It no longer says "Waiting for network" while aria2 closes: the download
+  shows Cancelled as you press it (aria2 itself was gone after 0.4 s instead of 29 s in the same test).
+- **The next download in the queue starts by itself** when the one before it is cancelled or paused, without waiting
+  for it to close.
+- **Like IDM, a file starts while its window is open.** A file from the browser downloads from the moment its window
+  appears; the window says how much has arrived, and the folder and name you choose apply to it. Cancel deletes it.
+- **Refresh link… anywhere.** In the download window (a button) and in the Downloads manager (right-click), at any time,
+  not only when the link expired. A running download pauses for a moment, takes the new link and goes on; a link to
+  another file is refused and the old one is kept.
+- **Connections** in the Downloads manager's toolbar: how many connections one file uses (1, 2, 4, 8 or 16).
+
 ## 3.15.3 (2026-12-12)
 - **Downloads have their own tray icon, like IDM.** While something downloads, a green arrow icon appears beside the
   clock: hover it for how many and how fast, click it for the downloads panel. It goes away when nothing downloads.

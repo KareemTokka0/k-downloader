@@ -62,6 +62,8 @@ const queueCfg = (() => {
   cfg.gaming = cleanGaming(saved.gaming);
   cfg.scanAfter = saved.scanAfter !== false;
   cfg.extract = cleanExtract(saved.extract);
+  // Connections for one file, like IDM's "Max. connections number".
+  cfg.connections = Number.isInteger(saved.connections) && saved.connections >= 1 && saved.connections <= 16 ? saved.connections : 16;
   return cfg;
 })();
 // Weekdays 0..6 (0 = Sunday), each once, in order. Empty = every day.
@@ -615,7 +617,9 @@ const wantsPaths = (req) => req.headers['x-kd-paths'] === '1';
 // counts as paused at once, with `pausing` until aria2 is really gone, and shows no old speed meanwhile.
 const stopping = (j) => j.status === 'running' && Boolean(j.cancelled);
 const pausingNow = (j) => stopping(j) && Boolean(j.pausing) && !j.requeue;
-const shownStatus = (j) => (j.status === 'asking' ? 'queued' : pausingNow(j) ? 'paused' : j.status);
+// Cancelled: shown as cancelled at once, and its place in the queue goes to the next one.
+const cancellingNow = (j) => stopping(j) && !j.pausing && !j.requeue;
+const shownStatus = (j) => (j.status === 'asking' ? 'queued' : pausingNow(j) ? 'paused' : cancellingNow(j) ? 'cancelled' : j.status);
 // aria2 reports every second; silence means it is waiting for the disk.
 const diskBusy = (j) => j.status === 'running' && !j.cancelled && j.stage === 'download' && Boolean(j.proc) && !j.simple && Boolean(j.lineAt) && Date.now() - j.lineAt > 4000;
 
@@ -1266,11 +1270,22 @@ async function downloadFile(job) {
 
 // A file's parts are named after the link they started from; a refreshed link (K7) keeps using them.
 const partialDirOf = (job) => path.join(filesFor(job.out), crypto.createHash('sha1').update(job.partUrl || job.url).digest('hex').slice(0, 16));
+// Where aria2 writes. With 16 equal parts each connection's first write lands far into the file, and Windows first
+// fills everything before it with zeros: on a hard disk that took minutes for a big file, with no data, no speed and
+// aria2 unable to stop (3.15.3 "Preparing space on the disk"). Big files (or of unknown size) are taken in order in
+// 8 MB pieces, so writes stay near the front. Measured on D: (hard disk), 42 GB: data after 1.1 s, never silent, the
+// same speed; the old way was silent 32 s even for a 2 GB file.
+const BIG_FILE = 256 * 1024 * 1024;
+function layoutArgs(job) {
+  const n = queueCfg.connections || 16;
+  const big = !job.size || job.size >= BIG_FILE;
+  return [`--max-connection-per-server=${n}`, `--split=${n}`, big ? '--min-split-size=8M' : '--min-split-size=1M', ...(big ? ['--stream-piece-selector=inorder'] : [])];
+}
 const partBytes = (dir) => { try { return fs.readdirSync(dir).filter((n) => !n.endsWith('.aria2')).reduce((s, n) => s + fs.statSync(path.join(dir, n)).size, 0); } catch { return 0; } };
 
-async function downloadFileOnce(job) {
+async function downloadFileOnce(job, opts = {}) {
   const { option } = job;
-  const dir = partialDirOf(job);
+  const dir = opts.dir || partialDirOf(job);
   fs.mkdirSync(dir, { recursive: true });
   job.partialDir = dir;
   // Stop before writing when the file cannot fit: a half file that filled the drive helps nobody. Parts already
@@ -1282,7 +1297,7 @@ async function downloadFileOnce(job) {
     if (free !== null && free + have < job.size + MIN_FREE) throw spaceError(job.size - have, dir);
   }
   const args = [
-    '--dir', dir, '--continue=true', '--disable-ipv6=true', '--auto-save-interval=1', '--max-connection-per-server=16', '--split=16', '--min-split-size=1M',
+    '--dir', dir, '--continue=true', '--disable-ipv6=true', '--auto-save-interval=1', ...layoutArgs(job),
     '--file-allocation=none', '--auto-file-renaming=false', '--allow-overwrite=true', '--remote-time=true',
     '--content-disposition-default-utf8=true', '--max-tries=5', '--retry-wait=3', '--connect-timeout=20', '--timeout=60',
     '--summary-interval=1', '--console-log-level=warn', '--download-result=hide', '--user-agent', BROWSER_UA,
@@ -1299,7 +1314,8 @@ async function downloadFileOnce(job) {
   job.connections = 0;
   job.lineAt = 0;
   let httpStatus = 0;
-  try {
+  // Finished while its Save-as window was still open (see startEarly): only the move is left.
+  if (!job.earlyDone) try {
     await runTool(job, ARIA2, args, {
       onLine: (line) => {
         job.lineAt = Date.now();
@@ -1317,7 +1333,7 @@ async function downloadFileOnce(job) {
     });
   } catch (e) {
     if (e.code === 'unknown' || !e.code) e.code = ARIA2_ERRORS[e.exitCode] || 'network';
-    if (job.cancelled || ['disk', 'login', 'refused', 'method'].includes(e.code)) throw e;
+    if (job.cancelled || opts.early || ['disk', 'login', 'refused', 'method'].includes(e.code)) throw e;
     // A file host's link that dies after bytes were written has expired: the parts stay for a fresh link (K7),
     // instead of the plain-request retry below, which would start over.
     if ([403, 404, 410].includes(httpStatus) && partBytes(dir) > 0) throw Object.assign(new Error(`The link expired (HTTP ${httpStatus}). Paste a fresh link to continue from where it stopped.`), { code: 'expired' });
@@ -1327,6 +1343,8 @@ async function downloadFileOnce(job) {
     // Referer; a plain single request with the Referer variants usually works. If it fails the same way, say so.
     try { await simpleDownload(job, dir); } catch (e2) { throw e2.code === 'network' && e.code === 'unavailable' ? e : e2; }
   }
+  if (opts.early) { job.earlyDone = true; job.speed = 0; job.eta = 0; return; }
+  job.earlyDone = false;
   const name = fs.readdirSync(dir).find((n) => !n.endsWith('.aria2'));
   if (!name) throw Object.assign(new Error('no file'), { code: 'unavailable' });
   job.title = name;
@@ -1448,7 +1466,7 @@ async function downloadSubtitle(job) {
 function pump() {
   // Every queue has its own "at once"; "Start now" downloads belong to the main queue.
   const busy = {};
-  for (const j of jobs.values()) if (j.status === 'running') { const k = qid(queueOf(j.queue)); busy[k] = (busy[k] || 0) + 1; }
+  for (const j of jobs.values()) if (j.status === 'running' && !pausingNow(j) && !cancellingNow(j)) { const k = qid(queueOf(j.queue)); busy[k] = (busy[k] || 0) + 1; }
   // While a game runs with "pause downloads", nothing new starts either.
   const waiting = gamingHolds() ? [] : [...jobs.values()].filter((j) => j.status === 'queued').sort((a, b) => a.order - b.order);
   for (const job of waiting) {
@@ -1635,7 +1653,7 @@ function queueState() {
   const queues = allQueues().map((q) => ({ id: qid(q), name: q === queueCfg ? queueCfg.name : q.name, main: q === queueCfg, maxParallel: q.maxParallel, running: q.running, finishedAt: q.finishedAt || 0, schedule: q.schedule,
     waiting: count(q, (j) => j.later && j.status === 'queued'), active: count(q, (j) => j.status === 'running') }));
   const { speedRules, gaming, scanAfter, extract } = queueCfg;
-  return { maxParallel, speedLimit, running, categories, finishedAt, proxy, waiting: queues[0].waiting, queues, speedRules, gaming, scanAfter, extract, effectiveLimit: effectiveLimit(), gamingActive: gamingActive() };
+  return { maxParallel, speedLimit, running, categories, finishedAt, proxy, connections: queueCfg.connections, waiting: queues[0].waiting, queues, speedRules, gaming, scanAfter, extract, effectiveLimit: effectiveLimit(), gamingActive: gamingActive() };
 }
 function pruneJobs() {
   const finished = [...jobs.values()].filter((j) => !['queued', 'running', 'asking', 'paused'].includes(j.status));
@@ -1874,9 +1892,11 @@ async function askWhere(job) {
     const file = job.option.kind === 'file';
     const size = file ? await headSize(job).catch(() => 0) : 0;
     if (size) job.size = size;
+    if (file && job.status === 'asking') startEarly(job);
     const r = await runInApp('ask.save', { id: job.id, kind: file ? 'file' : 'folder', title: job.title, label: job.label, name: fileNameOf(job), dir: job.out, size, url: job.url, drives: drives(), queues: queueState().queues.map((q) => ({ id: q.id, name: q.name, main: q.main })) }, 0, { waitUser: true });
+    await stopEarly(job);
     if (job.status !== 'asking') return;
-    if (!r || r.cancel) { job.status = 'cancelled'; pump(); return; }
+    if (!r || r.cancel) { job.status = 'cancelled'; if (job.earlyDir) removePartial(job.earlyDir); pump(); return; }
     if (typeof r.dir === 'string' && path.isAbsolute(r.dir)) setOut(job, path.resolve(r.dir));
     if (file && typeof r.name === 'string') {
       const name = r.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim().slice(0, 150);
@@ -1894,12 +1914,60 @@ async function askWhere(job) {
         job.queue = q.id;
       } else job.queue = qid(queueOf(r.queue));
     }
+    // What arrived while the window was open goes to the chosen folder and name; the download goes on from there.
+    if (job.earlyDir && job.status === 'asking') await moveParts(job, job.earlyDir, partialDirOf(job));
   } catch (e) {
-    // The app closed while the window was open: nothing starts by itself; the download waits, paused, in the list.
-    if (e && e.code === 'appGone' && job.status === 'asking') { job.status = 'paused'; job.extra = 'Not started: K Downloader closed before you chose where to save. Resume saves it in the usual folder.'; saveQueue(); return; }
+    await stopEarly(job);
+    // The app closed while the window was open: nothing more starts by itself; the download waits, paused, in the
+    // list, with what arrived so far (in the drive that had room for it).
+    if (e && e.code === 'appGone' && job.status === 'asking') { if (job.earlyDir && job.earlyDir !== partialDirOf(job)) setOut(job, job.earlyHome); job.status = 'paused'; job.extra = 'Paused: K Downloader closed before you chose where to save. Resume goes on in the usual folder.'; saveQueue(); return; }
     /* the app was not running: the usual folder */
   }
   if (job.status === 'asking') { job.status = 'queued'; pump(); }
+}
+
+/* ---------- like IDM: a file starts while its Save-as window is open ---------- */
+// Into the parts folder of the usual folder, or of another drive with room. The answer moves the parts (folder and
+// name), or deletes them (Cancel); "Later" keeps them for when the queue starts.
+function startEarly(job) {
+  if (job.option.kind !== 'file' || job.early || job.earlyDone) return;
+  const need = (job.size || 0) + MIN_FREE;
+  const fits = (dir) => { const f = freeBytes(dir); return f !== null && f >= need; };
+  let home = fits(job.out) ? job.out : '';
+  if (!home) { const d = drives().filter((x) => x.free >= need).sort((a, b) => b.free - a.free)[0]; if (d) home = path.join(`${d.drive}\\`, 'K Downloader'); }
+  if (!home) return;
+  job.earlyHome = home;
+  job.earlyDir = partialDirOf({ ...job, out: home });
+  job.early = downloadFileOnce(job, { early: true, dir: job.earlyDir })
+    .catch((e) => { job.earlyError = (e && e.code) || 'unknown'; })
+    .finally(() => { job.early = null; job.speed = 0; job.eta = 0; });
+}
+async function stopEarly(job) {
+  if (!job.early) return;
+  killTree(job.proc);
+  await job.early;
+}
+// Moves the parts of a download (the file and aria2's control file) to another parts folder, renamed to the file's
+// name there. Parts already waiting there (the same file started before) win: the early ones are dropped.
+async function moveParts(job, from, to) {
+  if (!from || !fs.existsSync(from)) return;
+  const names = fs.readdirSync(from);
+  const data = names.find((n) => !n.endsWith('.aria2'));
+  const name = job.option.name || data;
+  if (from === to && data === name) return;
+  if (from !== to && fs.existsSync(to) && fs.readdirSync(to).some((n) => !n.endsWith('.aria2'))) { removePartial(from); return; }
+  await fs.promises.mkdir(to, { recursive: true });
+  for (const n of names) {
+    const target = path.join(to, data && n === data ? name : data && n === `${data}.aria2` ? `${name}.aria2` : n);
+    try { await fs.promises.rename(path.join(from, n), target); } catch (e) {
+      if (e.code !== 'EXDEV') throw e;
+      // Another drive: copied without blocking the helper (a blocked helper is restarted by the app).
+      await fs.promises.copyFile(path.join(from, n), target);
+      await fs.promises.unlink(path.join(from, n));
+    }
+  }
+  if (from !== to) { await fs.promises.rm(from, { recursive: true, force: true }).catch(() => {}); forgetUnfinished(from); }
+  job.partialDir = to;
 }
 
 // Pause: a running plain-file download stops and keeps its parts (aria2 continues from them); a queued one waits.
@@ -1932,7 +2000,7 @@ function resumeJob(job, { keepLater } = {}) {
 function restartJob(job) {
   if (['running', 'asking'].includes(job.status)) return false;
   if (job.partialDir) { removePartial(job.partialDir); forgetUnfinished(job.partialDir); job.partialDir = ''; }
-  Object.assign(job, { status: 'queued', stage: 'prepare', percent: 0, speed: 0, eta: 0, total: 0, file: '', error: '', errorCode: '', space: null, cancelled: false, pausing: false, attempts: 0, notBefore: 0, extra: '', later: false, queuePaused: false, verify: null, scan: null, extracted: null });
+  Object.assign(job, { status: 'queued', stage: 'prepare', percent: 0, speed: 0, eta: 0, total: 0, file: '', error: '', errorCode: '', space: null, cancelled: false, pausing: false, attempts: 0, notBefore: 0, extra: '', later: false, queuePaused: false, verify: null, scan: null, extracted: null, earlyDone: false });
   job.order = ++orderSeq;
   pump();
   return true;
@@ -1977,6 +2045,7 @@ function cancelJob(job) {
     pump();
   } else if (job.status === 'queued' || job.status === 'asking') {
     job.status = 'cancelled';
+    if (job.early) { const dir = job.earlyDir; killTree(job.proc); job.early.then(() => removePartial(dir)); }
     pump();
   } else if (job.status === 'running') {
     // Also right after Pause or a new speed limit: Cancel wins.
@@ -2572,6 +2641,7 @@ async function route(req, res) {
   // The queue: settings, start / stop, and the order of the waiting downloads.
   if (pathname === '/queue/config') {
     if (Number.isInteger(body.maxParallel) && body.maxParallel >= 1 && body.maxParallel <= 8) queueCfg.maxParallel = body.maxParallel;
+    if (Number.isInteger(body.connections) && body.connections >= 1 && body.connections <= 16) queueCfg.connections = body.connections;
     let limitChanged = false;
     if (Number.isFinite(body.speedLimit) && body.speedLimit >= 0 && body.speedLimit <= 10 ** 7) { limitChanged = queueCfg.speedLimit !== Math.floor(body.speedLimit); queueCfg.speedLimit = Math.floor(body.speedLimit); }
     if (body.categories && typeof body.categories === 'object') {
@@ -2651,13 +2721,17 @@ async function route(req, res) {
     const url = validUrl(body.url);
     if (!job) return send(res, 404, { error: 'no such job' });
     if (!url || LOCAL_URL.test(url)) return send(res, 400, { error: 'invalid url' });
+    // Like IDM, a running download can take a new link too: it pauses, takes it, and goes on (or goes on with the
+    // old one when the new link is another file).
+    const wasRunning = job.option.kind === 'file' && job.status === 'running' && !stopping(job) && pauseJob(job);
     await untilStopped(job);
-    if (job.option.kind !== 'file' || !['error', 'paused', 'queued'].includes(job.status)) return send(res, 409, { error: 'This download cannot take a new link now.' });
+    const back = () => { if (wasRunning && job.status === 'paused') resumeJob(job, { keepLater: true }); };
+    if (job.option.kind !== 'file' || !['error', 'paused', 'queued'].includes(job.status)) { back(); return send(res, 409, { error: 'This download cannot take a new link now.' }); }
     const dir = job.partialDir || partialDirOf(job);
     const had = partBytes(dir) > 0;
     const want = job.size || job.total || 0;
     const size = await sizeOf(url, job.option).catch(() => 0);
-    if (had && (!want || size !== want)) return send(res, 409, { error: 'size', size });
+    if (had && (!want || size !== want)) { back(); return send(res, 409, { error: 'size', size }); }
     // The parts keep the name and folder of the first link; aria2 needs the same file name to continue them.
     if (had) {
       job.partUrl = job.partUrl || job.url;
@@ -2711,7 +2785,7 @@ async function route(req, res) {
       resumeJob(job);
     }
     if (m[2] === 'reveal') reveal(job.file || (job.out && fs.existsSync(job.out) ? job.out : null));
-    if (m[2] === 'remove') { if (pausingNow(job)) job.removeWhenStopped = true; else if (!['queued', 'running'].includes(job.status)) jobs.delete(job.id); }
+    if (m[2] === 'remove') { if (stopping(job)) job.removeWhenStopped = true; else if (!['queued', 'running'].includes(job.status)) jobs.delete(job.id); }
     return send(res, 200, { ok: true });
   }
   return send(res, 404, { error: 'not found' });

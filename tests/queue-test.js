@@ -117,6 +117,28 @@ const killAria = () => new Promise((r) => { const k = spawn('taskkill', ['/PID',
     return `paused after ${took} ms${p.pausing ? ' (aria2 still closing)' : ''}, ${held}%`;
   });
 
+  await t('cancel answers at once; its place in the queue goes to the next one', async () => {
+    const [a0, b0, c0] = global.abc;
+    for (const id of [a0, b0, c0]) await req('POST', `/jobs/${id}/pause`, {}, auth);
+    const was = (await req('GET', '/queue', null, auth)).data.maxParallel;
+    await req('POST', '/queue/config', { maxParallel: 1 }, auth);
+    const x = (await add(`${S}/trickle/cx.bin`, 'cx.bin')).id;
+    const y = (await add(`${S}/trickle/cy.bin`, 'cy.bin')).id;
+    assert(await until(async () => { const j = await job(x); return j.status === 'running' && j.speed > 0; }), 'x never ran');
+    assert((await job(y)).status === 'queued', 'y should wait (one at a time)');
+    const at = Date.now();
+    assert((await req('POST', `/jobs/${x}/cancel`, {}, auth)).status === 200, 'cancel');
+    const cx = await job(x); const took = Date.now() - at;
+    assert(cx.status === 'cancelled' && cx.speed === 0, 'right after cancel: ' + cx.status);
+    assert(await until(async () => (await job(y)).status === 'running', 5000), 'the next one did not start');
+    const next = Date.now() - at;
+    await req('POST', `/jobs/${y}/cancel`, {}, auth);
+    await req('POST', '/queue/config', { maxParallel: was }, auth);
+    for (const id of [a0, b0, c0]) await req('POST', `/jobs/${id}/resume`, {}, auth);
+    assert(await until(async () => (await job(a0)).status === 'running' && (await job(b0)).status === 'running' && (await job(c0)).status === 'queued'), 'the others are not back');
+    return `cancelled after ${took} ms, next started after ${next} ms`;
+  });
+
   await t('pause one: the waiting one starts; resume puts it back in line', async () => {
     const [a, , c] = global.abc;
     assert((await req('POST', `/jobs/${a}/pause`, {}, auth)).status === 200, 'pause');

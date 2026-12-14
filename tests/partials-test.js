@@ -187,6 +187,34 @@ const tree = (d) => { const out = []; const walk = (p) => { for (const n of fs.r
       assert(!fs.existsSync(path.join(OUT, 'renamed.bin')), 'also written to the default folder');
     });
 
+    await t('Save-as like IDM: the file downloads while the window is open; the answer moves it and it goes on', async () => {
+      let answer = null;
+      const appLoop = setInterval(async () => {
+        const c = (await req('GET', '/app/commands', null, auth).catch(() => ({ data: {} }))).data;
+        for (const cmd of (c && c.commands) || []) {
+          if (cmd.type !== 'ask.save') { await req('POST', `/app/commands/${cmd.id}/result`, { result: true }, auth); continue; }
+          answer = () => req('POST', `/app/commands/${cmd.id}/result`, { result: { dir: OTHER, name: 'early.bin' } }, auth);
+        }
+      }, 200);
+      await sleep(800);
+      const r = await req('POST', '/download', { url: 'http://127.0.0.2:18093/slowr.bin?early', title: 'early', option: { kind: 'file', name: 'slowr.bin' }, ask: true }, auth);
+      let j; let got = 0;
+      for (let i = 0; i < 40 && !got; i++) { await sleep(250); j = (await req('GET', `/jobs/${r.data.id}`, null, auth)).data; got = j.total ? (j.total * j.percent) / 100 : 0; }
+      assert(j.stage === 'asking', 'should still be asking: ' + j.stage);
+      assert(got > 0 || j.speed > 0, 'nothing arrived while the window was open');
+      await sleep(1500);
+      j = (await req('GET', `/jobs/${r.data.id}`, null, auth)).data;
+      const before = j.percent;
+      assert(answer, 'the window was never asked');
+      await answer();
+      j = await waitJob(r.data.id, 90000);
+      clearInterval(appLoop);
+      assert(j.status === 'done' && fs.existsSync(path.join(OTHER, 'early.bin')), `not saved where chosen: ${j.status} ${j.error}`);
+      assert(fs.statSync(path.join(OTHER, 'early.bin')).size === 6 * 1024 * 1024, 'wrong size');
+      assert(!tree(path.join(OUT, '.kd-partial')).some((f) => /slowr|early/.test(f)), 'early parts left behind in the usual folder');
+      return `${before}% before the answer`;
+    });
+
     await t('Save-as "Later" waits in the queue; the same link again is the same job; Start queue runs it', async () => {
       const appLoop = setInterval(async () => {
         const c = (await req('GET', '/app/commands', null, auth).catch(() => ({ data: {} }))).data;
@@ -211,7 +239,7 @@ const tree = (d) => { const out = []; const walk = (p) => { for (const n of fs.r
       assert(j.status === 'done' && fs.existsSync(path.join(OTHER, 'later.bin')), `${j.status} ${j.error}`);
     });
 
-    await t('Save-as: an unanswered window waits; the app closing leaves the download paused, never started', async () => {
+    await t('Save-as: an unanswered window waits; the app closing leaves the download paused, never finished on its own', async () => {
       // Play an app that takes the question but never answers, then goes away.
       const appLoop = setInterval(() => { req('GET', '/app/commands', null, auth).catch(() => {}); }, 300);
       await sleep(800);

@@ -220,12 +220,12 @@ async function live() {
   ok('source health endpoint answers', sh.status === 200 && typeof sh.data.sources === 'object');
 
   // A page saved under a file's name is never a success: the bytes are checked and the job fails with no file left.
-  const before = fs.readdirSync(OUT, { recursive: true }).length;
+  const before = fs.readdirSync(OUT, { recursive: true });
   const fake = await api('POST', '/download', { url: `${SITE}/fake.gz`, title: 'backup.sql.gz', option: { kind: 'file', name: 'backup.sql.gz' } });
   const [fakeJob] = await jobsDone([fake.data.id], 30);
   const leftover = fs.readdirSync(OUT, { recursive: true }).filter((n) => /backup\.sql\.gz$/i.test(String(n)));
   ok('a .gz that is really HTML fails with html-instead-of-file', fakeJob && fakeJob.status === 'error' && fakeJob.errorCode === 'html-instead-of-file', fakeJob && `${fakeJob.status} ${fakeJob.errorCode} ${fakeJob.error}`);
-  ok('...and no file is left behind', leftover.length === 0 && fs.readdirSync(OUT, { recursive: true }).length === before, leftover.join(','));
+  ok('...and no file is left behind', leftover.length === 0 && fs.readdirSync(OUT, { recursive: true }).every((n) => before.includes(n)), leftover.join(','));
   // The export URL the browser got from a POST: the helper's GET gets a page where Chrome got a gzip, caught before saving.
   const exp = await api('POST', '/download', { url: `${SITE}/export`, title: 'localhost.sql.gz', option: { kind: 'file', name: 'localhost.sql.gz', expect: { contentType: 'application/gzip', disposition: 'attachment; filename="localhost.sql.gz"' } } });
   const [expJob] = await jobsDone([exp.data.id], 30);

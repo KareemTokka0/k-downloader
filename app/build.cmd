@@ -23,6 +23,8 @@ if not "%KD_SKIP_TESTS%"=="1" (
   "%NODE%" "%ROOT%\tests\gaming-test.js" || goto :fail
   "%NODE%" "%ROOT%\tests\window-test.js" || goto :fail
   "%NODE%" "%ROOT%\tests\helper316-test.js" || goto :fail
+  "%NODE%" "%ROOT%\tests\contracts-test.js" || goto :fail
+  "%NODE%" "%ROOT%\tests\resume-fuzz-test.js" || goto :fail
 )
 if not exist "%BUILD%" mkdir "%BUILD%"
 robocopy "%SRC%." "%BUILD%" /MIR /XD node_modules dist payload /XF build.cmd /NFL /NDL /NJH /NJS >nul

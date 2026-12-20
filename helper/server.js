@@ -14,6 +14,8 @@ const { pipeline } = require('stream/promises');
 const images = require('./images.js');
 const videos = require('./videos.js');
 const translate = require('./translate.js');
+const rules = require('./rules.js');
+const { cleanFileName, cleanFolderPath: safeFolder, cleanFolderName: safeFolder1, decodeName, classifyError } = rules;
 // Batch patterns, the site grabber and archive extraction load on first use, so the helper starts without them.
 const mod = (name) => require(`./${name}.js`);
 
@@ -47,7 +49,7 @@ const QUEUE_CONFIG_FILE = path.join(DATA, 'queue-config.json');
 const CATEGORIES = ['video', 'music', 'programs', 'compressed', 'documents', 'other'];
 const queueCfg = (() => {
   let saved = {};
-  try { saved = JSON.parse(fs.readFileSync(QUEUE_CONFIG_FILE, 'utf8').replace(/^\uFEFF/, '')); } catch { /* first run */ }
+  try { saved = JSON.parse(fs.readFileSync(QUEUE_CONFIG_FILE, 'utf8').replace(/^\uFEFF/, '')) || {}; } catch { /* first run */ }
   const cfg = { maxParallel: 3, speedLimit: 0, running: false, categories: {}, finishedAt: 0, proxy: '' };
   if (validProxy(saved.proxy)) cfg.proxy = saved.proxy;
   if (Number.isInteger(saved.maxParallel) && saved.maxParallel >= 1 && saved.maxParallel <= 8) cfg.maxParallel = saved.maxParallel;
@@ -57,7 +59,7 @@ const queueCfg = (() => {
   // Named queues like IDM's. The main queue is this object itself (id "main"); the others live in cfg.queues.
   cfg.name = typeof saved.name === 'string' && saved.name.trim() ? saved.name.trim().slice(0, 60) : '';
   cfg.schedule = cleanSchedule(saved.schedule);
-  cfg.queues = (Array.isArray(saved.queues) ? saved.queues : []).filter((q) => q && /^q[a-z0-9]{6,12}$/.test(q.id) && typeof q.name === 'string').slice(0, 30).map((q) => ({
+  cfg.queues = (Array.isArray(saved.queues) ? saved.queues : []).filter((q) => q && typeof q.id === 'string' && /^q[a-z0-9]{6,12}$/.test(q.id) && typeof q.name === 'string').slice(0, 30).map((q) => ({
     id: q.id, name: q.name.trim().slice(0, 60) || 'Queue', maxParallel: Number.isInteger(q.maxParallel) && q.maxParallel >= 1 && q.maxParallel <= 8 ? q.maxParallel : 2,
     running: q.running === true, finishedAt: 0, schedule: cleanSchedule(q.schedule),
   }));
@@ -233,7 +235,8 @@ const EDIT_FORMATS = ['h264', ...Object.keys(PRO_FORMATS)];
 fs.mkdirSync(DATA, { recursive: true });
 migrateLegacyData();
 // Jobs don't survive a restart, so anything here is left over from a crash or a power cut.
-fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
+// A tool of the helper that stopped may still hold the folder: what cannot go now goes at the next start.
+try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 }); } catch (e) { console.log(`temp folder still in use: ${e.code}`); }
 fs.mkdirSync(TMP, { recursive: true });
 
 function loadToken() {
@@ -274,20 +277,6 @@ function childEnv() {
 
 // Maps raw yt-dlp errors to a stable code the script can show in plain words.
 // The order matters: "Requested format is not available" is an engine problem, not a missing video.
-function classifyError(text) {
-  const t = String(text || '');
-  if (/Unsupported URL/i.test(t)) return 'unsupported';
-  if (/\bDRM\b/i.test(t)) return 'drm';
-  if (/HTTP Error 429|Too Many Requests|rate.?limit/i.test(t)) return 'ratelimit';
-  if (/No space left|ENOSPC|not enough space/i.test(t)) return 'disk';
-  if (/not a bot|Sign in to confirm|login required|\blog ?in\b|--cookies|\bprivate\b|members-only|age-restricted|confirm your age/i.test(t)) return 'login';
-  if (/Requested format is not available|Signature|nsig|player response|Unable to extract/i.test(t)) return 'engine';
-  if (/Video unavailable|has been removed|not available|does not exist|HTTP Error 404/i.test(t)) return 'unavailable';
-  if (/HTTP Error 405|405 Method Not Allowed/i.test(t)) return 'method';
-  if (/Unable to (download|connect)|timed out|getaddrinfo|Connection|HTTP Error 5/i.test(t)) return 'network';
-  return 'unknown';
-}
-
 function lastErrorLine(text) {
   const lines = String(text || '').split(/\r?\n/).filter(Boolean);
   const err = lines.reverse().find((l) => l.startsWith('ERROR')) || lines[0] || '';
@@ -436,18 +425,26 @@ async function getPlaylist(url, { limit = MAX_PLAYLIST, after = '' } = {}) {
 function loadHistory() {
   try {
     const list = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
-    return Array.isArray(list) ? list : [];
+    // A damaged entry is left out, not a crash at every start.
+    return (Array.isArray(list) ? list : []).filter((h) => h && typeof h === 'object' && (h.kind === 'report' ? h.report && typeof h.report === 'object' : typeof h.file === 'string'));
   } catch {
     return [];
   }
 }
 const history = loadHistory();
 
+// requires: the whole new content of one of the helper's own lists.
+// ensures:  never throws (a finished download must not fail because a virus scanner had a list open for a moment); the
+//           file is replaced whole, or written in place when it stays locked against replacing. false = not saved.
+function replaceFile(file, text) {
+  for (let i = 0; i < 6; i++) {
+    try { fs.writeFileSync(`${file}.tmp`, text); fs.renameSync(`${file}.tmp`, file); return true; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15 * (i + 1)); }
+  }
+  try { fs.writeFileSync(file, text); return true; } catch (e) { console.log(`${path.basename(file)} not saved: ${e.code}`); return false; }
+}
 function saveHistory() {
-  const next = `${HISTORY_FILE}.tmp`;
   // A move in progress is not saved: after a restart it is simply not running any more.
-  fs.writeFileSync(next, JSON.stringify(history.map((h) => (h.moving ? { ...h, moving: undefined } : h))));
-  fs.renameSync(next, HISTORY_FILE);
+  replaceFile(HISTORY_FILE, JSON.stringify(history.map((h) => (h.moving ? { ...h, moving: undefined } : h))));
 }
 // A queue report in the history list (3.16): no file, kind 'report'.
 const isReport = (h) => h && h.kind === 'report';
@@ -519,24 +516,32 @@ function defaultFolder(bucket, sub) {
 /* ---------- queue on disk: unfinished jobs come back after a restart ---------- */
 
 let queueTimer = 0;
+// ensures: at most 300 ms after a change the queue is on disk, also while changes keep coming (the timer is not pushed
+// back); queue.json is replaced whole, so a helper killed while writing leaves the last good one; no cookies in it.
 function saveQueue() {
-  clearTimeout(queueTimer);
+  if (queueTimer) return;
   queueTimer = setTimeout(() => {
+    queueTimer = 0;
     const pending = [...jobs.values()].filter((j) => ['queued', 'running', 'asking', 'paused'].includes(j.status)).sort((a, b) => a.order - b.order).map((j) => ({
-      id: j.id, url: j.url, title: j.title, option: { ...j.option, cookie: undefined }, folder: j.folder, base: j.base, videoId: j.videoId, key: j.key, force: j.force, fallbackToFile: j.fallbackToFile, attempts: j.attempts || 0,
+      id: j.id, url: j.url, title: j.title, option: rules.withoutSecrets(j.option), folder: j.folder, base: j.base, videoId: j.videoId, key: j.key, force: j.force, fallbackToFile: j.fallbackToFile, attempts: j.attempts || 0,
       paused: j.status === 'paused' || pausingNow(j), later: Boolean(j.later), limit: j.limit || 0, queuePaused: Boolean(j.queuePaused), size: j.size || 0, queue: j.queue || 'main',
       checksum: j.checksum || null, partUrl: j.partUrl || '', gamingPaused: Boolean(j.gamingPaused), mirrors: j.mirrors || [],
     }));
-    try { fs.writeFileSync(QUEUE_FILE, JSON.stringify(pending)); } catch { /* disk */ }
+    replaceFile(QUEUE_FILE, JSON.stringify(pending));
   }, 300);
 }
 function restoreQueue() {
-  let saved = [];
-  try { saved = JSON.parse(fs.readFileSync(QUEUE_FILE, 'utf8')); } catch { return 0; }
-  if (!Array.isArray(saved)) return 0;
+  let text = '';
+  try { text = fs.readFileSync(QUEUE_FILE, 'utf8'); } catch { return 0; }
+  const saved = rules.readQueueText(text);
+  let restored = 0;
   for (const s of saved) {
-    if (!s || !validUrl(s.url) || !s.option || typeof s.option !== 'object') continue;
-    const job = createJob(s.url, s.title, s.option, { folder: s.folder, base: s.base, videoId: s.videoId, key: s.key, force: s.force, fallbackToFile: s.fallbackToFile, hold: true, id: s.id });
+    // A plain file's option also holds what only the app adds (the smaller copy, the conversion); others are checked again.
+    let option = null;
+    try { option = s.option.kind === 'file' ? { ...s.option, edit: EDIT_FORMATS.includes(s.option.edit) ? s.option.edit : undefined } : validOption(s.option); } catch { /* a damaged one is left out */ }
+    if (!validUrl(s.url) || !option) continue;
+    restored += 1;
+    const job = createJob(s.url, s.title, option, { folder: s.folder, base: s.base, videoId: s.videoId, key: s.key, force: s.force, fallbackToFile: s.fallbackToFile, hold: true, id: s.id });
     job.attempts = Number(s.attempts) || 0;
     job.later = s.later === true;
     job.queue = qid(queueOf(s.queue));
@@ -556,7 +561,7 @@ function restoreQueue() {
     job.status = s.paused && s.gamingPaused !== true ? 'paused' : 'queued';
   }
   pump();
-  return saved.length;
+  return restored;
 }
 
 /* ---------- manifest: one sheet per folder for the editor ---------- */
@@ -840,7 +845,7 @@ async function authHeaders(url) {
 }
 
 function loadUnfinished() {
-  try { const j = JSON.parse(fs.readFileSync(UNFINISHED_FILE, 'utf8')); return Array.isArray(j) ? j : []; } catch { return []; }
+  try { const j = JSON.parse(fs.readFileSync(UNFINISHED_FILE, 'utf8')); return (Array.isArray(j) ? j : []).filter((u) => u && typeof u.dir === 'string'); } catch { return []; }
 }
 function saveUnfinished(list) {
   try { fs.writeFileSync(UNFINISHED_FILE, JSON.stringify(list, null, 1)); } catch { /* disk */ }
@@ -849,7 +854,7 @@ function rememberUnfinished(job) {
   const dir = job.partialDir;
   if (!dir || !fs.existsSync(dir) || !dirSize(dir)) return;
   const list = loadUnfinished().filter((u) => u.dir !== dir);
-  list.push({ id: crypto.randomBytes(5).toString('hex'), url: job.url, title: job.title, option: { ...job.option, cookie: undefined }, out: job.out, dir, time: new Date().toISOString(), error: job.errorCode || '' });
+  list.push({ id: crypto.randomBytes(5).toString('hex'), url: job.url, title: job.title, option: rules.withoutSecrets(job.option), out: job.out, dir, time: new Date().toISOString(), error: job.errorCode || '' });
   saveUnfinished(list);
 }
 function forgetUnfinished(dir) {
@@ -1208,8 +1213,6 @@ function freeName(dir, name, force) {
   return target;
 }
 
-const ARIA2_ERRORS = { 3: 'unavailable', 4: 'unavailable', 9: 'disk', 24: 'login', 22: 'network', 19: 'network', 6: 'network', 2: 'network' };
-
 // One ordinary request streamed to disk, the way a browser saves a file.
 async function simpleDownload(job, dir) {
   for (const n of fs.readdirSync(dir)) fs.rmSync(path.join(dir, n), { force: true });
@@ -1232,13 +1235,16 @@ async function simpleDownload(job, dir) {
     job.proc = null;
     // 405: the page sent this file with a POST form; a plain request can never get it, so retrying is pointless.
     // Any other 4xx (400 for a one-time token, 410, 451) is the site's final answer; only 429 and 5xx deserve a retry.
-    throw Object.assign(new Error(`HTTP ${res.status}`), { code: res.status === 404 || res.status === 410 ? 'unavailable' : res.status === 401 ? 'login' : res.status === 405 ? 'method' : res.status === 429 ? 'ratelimit' : res.status >= 400 && res.status < 500 ? 'refused' : 'network' });
+    throw Object.assign(new Error(`HTTP ${res.status}`), { code: rules.codeOfStatus(res.status) });
   }
   const disposition = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(res.headers.get('content-disposition') || '');
-  const fromUrl = decodeURIComponent((new URL(res.url || job.url).pathname.split('/').pop() || 'download').slice(0, 150));
-  const name = (job.option.name || (disposition && decodeURIComponent(disposition[1])) || fromUrl || 'download').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim() || 'download';
+  const fromUrl = decodeName(new URL(res.url || job.url).pathname.split('/').pop() || 'download');
+  const name = cleanFileName(job.option.name) || cleanFileName(disposition && decodeName(disposition[1])) || cleanFileName(fromUrl) || 'download';
   job.total = Number(res.headers.get('content-length')) || 0;
   const out = fs.createWriteStream(path.join(dir, name));
+  // A full disk or a refused write fails this download; without a listener it would stop the whole helper.
+  let writeError = null;
+  out.on('error', (e) => { writeError = e; });
   job.simple = { got: 0 };
   job.connections = 1;
   job.resumable = false;
@@ -1247,16 +1253,20 @@ async function simpleDownload(job, dir) {
   try {
     for await (const chunk of res.body) {
       if (job.cancelled) throw Object.assign(new Error('cancelled'), { code: 'cancelled' });
+      if (writeError) break;
       out.write(chunk);
       got += chunk.length;
       job.simple.got = got;
       job.percent = job.total ? Math.min(99, (got / job.total) * 100) : 0;
       job.speed = Math.round(got / Math.max(0.5, (Date.now() - started) / 1000));
     }
+  } catch (e) {
+    throw e.code === 'cancelled' || job.cancelled ? e : Object.assign(new Error(mask(e.message)), { code: 'network' });
   } finally {
-    await new Promise((r) => out.end(r));
+    await new Promise((r) => { if (writeError || out.destroyed) r(); else { out.once('error', () => r()); out.end(() => r()); } });
     job.proc = null;
   }
+  if (writeError) throw Object.assign(new Error(writeError.message), { code: writeError.code === 'ENOSPC' ? 'disk' : 'unknown' });
 }
 
 // When the full-size file is refused or gone, an image job falls back to the smaller copy the search page showed.
@@ -1267,7 +1277,7 @@ function savedAWebPage(file) {
     const head = Buffer.alloc(512);
     const n = fs.readSync(fd, head, 0, 512, 0);
     fs.closeSync(fd);
-    return /^\s*<(!doctype|html|head|script|meta)/i.test(head.toString('utf8', 0, n));
+    return rules.looksLikeHtml(head.subarray(0, n));
   } catch { return false; }
 }
 
@@ -1325,9 +1335,8 @@ function verifySavedFile(job) {
   const n = fs.readSync(fd, head, 0, 512, 0);
   fs.closeSync(fd);
   const hex = head.toString('hex', 0, Math.min(n, 8));
-  const text = head.toString('utf8', 0, n);
   const magic = MAGIC[ext(name)] || MAGIC[ext(job.option.name)];
-  const html = /^\s*(﻿)?<(!doctype|html|head|body|script|meta|title|div)/i.test(text) || /^\s*<\?xml[^>]*>\s*<(!doctype|html)/i.test(text);
+  const html = rules.looksLikeHtml(head.subarray(0, n));
   const wrongMagic = magic && n >= 4 && !hex.startsWith(magic);
   if (!html && !wrongMagic) return;
   fs.rmSync(job.file, { force: true });
@@ -1413,7 +1422,42 @@ function settleControlFiles(dir) {
     } catch { /* still open: the next settle takes it */ }
   }
 }
+// Parts without a progress file look finished to aria2 as far as they reach. With several connections they have holes,
+// and the file would end at its full size with zeros inside (shown by tests\resume-fuzz-test.js).
+// requires: no aria2 is writing in dir.
+// ensures:  what stays in dir can be continued: the parts have a readable progress file, or the file was finished (the
+//           note below says so, with its size). Anything else is removed and the download starts over.
+const FINISHED_NOTE = 'kd-finished.aria2'; // the ending keeps it out of every list of parts
+function dropUnsafeParts(dir) {
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return; }
+  const read = (n) => { try { return fs.readFileSync(path.join(dir, n)); } catch { return Buffer.alloc(0); } };
+  for (const n of names.filter((x) => !/\.aria2(__temp)?$/.test(x))) {
+    const size = (() => { try { return fs.statSync(path.join(dir, n)).size; } catch { return 0; } })();
+    const progress = `${n}.aria2`;
+    if (!size || (names.includes(progress) ? mod('segments').parse(read(progress)) : read(FINISHED_NOTE).toString() === String(size))) continue;
+    console.log(`parts: ${size} bytes without a usable progress file in ${dir}; starting over`);
+    for (const x of [n, progress, FINISHED_NOTE]) fs.rmSync(path.join(dir, x), { force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
 const partBytes = (dir) => { try { return fs.readdirSync(dir).filter((n) => !/\.aria2(__temp)?$/.test(n)).reduce((s, n) => s + fs.statSync(path.join(dir, n)).size, 0); } catch { return 0; } };
+
+// What a site that did not continue a file says now: 'restart' (the whole file, every time), 'expired' (a web page, a
+// refusal, or a file of another size), 'wait' (it continues files after all, or does not answer).
+async function resumeAnswer(job) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const { referer, cookie } = job.option;
+    const r = await fetch(job.url, { headers: { 'User-Agent': BROWSER_UA, Range: 'bytes=1-', ...(referer ? { Referer: referer } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(await authHeaders(job.url)) }, signal: controller.signal, redirect: 'follow' });
+    if (r.status === 206) return 'wait';
+    if (!r.ok) return ['network', 'ratelimit'].includes(rules.codeOfStatus(r.status)) ? 'wait' : 'expired';
+    const size = Number(r.headers.get('content-length')) || 0;
+    if (size && job.size && size !== job.size) return 'expired';
+    if (/text\/html|application\/xhtml/i.test(r.headers.get('content-type') || '') && !/\.x?html?$/i.test(job.option.name || '')) return 'expired';
+    return 'restart';
+  } catch { return 'wait'; } finally { clearTimeout(timer); controller.abort(); }
+}
 
 async function downloadFileOnce(job, opts = {}) {
   const { option } = job;
@@ -1462,6 +1506,7 @@ async function downloadFileOnce(job, opts = {}) {
   job.lineAt = 0;
   let httpStatus = 0;
   settleControlFiles(dir);
+  if (!job.earlyDone) dropUnsafeParts(dir);
   // Finished while its Save-as window was still open (see startEarly): only the move is left.
   if (!job.earlyDone) try {
     await runTool(job, ARIA2, args, {
@@ -1482,19 +1527,31 @@ async function downloadFileOnce(job, opts = {}) {
     });
   } catch (e) {
     settleControlFiles(dir);
-    if (e.code === 'unknown' || !e.code) e.code = ARIA2_ERRORS[e.exitCode] || 'network';
-    if (job.cancelled || opts.early || ['disk', 'login', 'refused', 'method'].includes(e.code)) throw e;
+    const after = rules.afterAria2(e, httpStatus, partBytes(dir));
+    e.code = after.code === 'expired' ? 'network' : after.code;
+    if (job.cancelled || opts.early) throw e;
     // A file host's link that dies after bytes were written has expired: the parts stay for a fresh link (K7),
     // instead of the plain-request retry below, which would start over.
-    if ([403, 404, 410].includes(httpStatus) && partBytes(dir) > 0) throw Object.assign(new Error(`The link expired (HTTP ${httpStatus}). Paste a fresh link to continue from where it stopped.`), { code: 'expired' });
+    if (after.code === 'expired') throw Object.assign(new Error(`The link expired (HTTP ${httpStatus}). Paste a fresh link to continue from where it stopped.`), { code: 'expired' });
     // The plain request below starts the file over: never when a lost connection left parts (aria2 wrote bytes, so
     // the site does not refuse it). The job then waits for the network and continues from them (3.16: any parts).
-    if ((e.code === 'network' || e.code === 'ratelimit') && partBytes(dir) > 0) throw e;
+    if (after.next === 'stop' || after.next === 'wait') throw e;
+    // The site answered a request for the rest with the whole file. Asked once more: a site that really cannot continue
+    // starts over (waiting would never end); a page or another size means the link expired, and the parts stay.
+    if (after.next === 'restart') {
+      const again = await resumeAnswer(job);
+      if (again === 'expired') throw Object.assign(new Error('The link expired (the site sent something else). Paste a fresh link to continue from where it stopped.'), { code: 'expired' });
+      if (again === 'wait' || job.cancelled) throw Object.assign(e, { code: 'network' });
+    }
     // Some hosts refuse aria2's ranged, multi-connection requests, or answer 404 to a request without the right
     // Referer; a plain single request with the Referer variants usually works. If it fails the same way, say so.
     try { await simpleDownload(job, dir); } catch (e2) { throw e2.code === 'network' && e.code === 'unavailable' ? e : e2; }
   }
   settleControlFiles(dir);
+  // aria2 wrote to a device (a link that ends in "NUL"): a plain request saves it under a clean name.
+  if (!partBytes(dir) && !job.earlyDone && !job.simple && !opts.early) await simpleDownload(job, dir);
+  // Should the helper stop before the file is moved, these bytes are known to be complete.
+  try { fs.writeFileSync(path.join(dir, FINISHED_NOTE), String(partBytes(dir))); } catch { /* it starts over then */ }
   if (opts.early) { job.earlyDone = true; job.speed = 0; job.eta = 0; return; }
   job.earlyDone = false;
   const name = fs.readdirSync(dir).find((n) => !/\.aria2(__temp)?$/.test(n));
@@ -1714,7 +1771,6 @@ function reapplyLimits() {
 }
 
 // Connection problems get three more tries, spaced out, before a job is given up.
-const RETRY_CODES = new Set(['network', 'ratelimit', 'unknown']);
 const RETRY_DELAYS = [10000, 30000, 60000];
 const NET_DELAYS = (process.env.KD_TEST_NET_DELAYS || '10000,30000,60000,120000,300000').split(',').map(Number);
 const NET_RETRY_FOR = Number(process.env.KD_TEST_NET_FOR) || 24 * 3600 * 1000;
@@ -1924,7 +1980,7 @@ async function startJob(job) {
     // alone for days carries on when the network is back; a run that went well for 5 minutes starts the count anew.
     if (!job.cancelled && e.code === 'network' && job.startedAt && Date.now() - job.startedAt > NET_FRESH_RUN) { job.attempts = 0; job.netSince = 0; job.netAssumed = false; }
     const netWait = !job.cancelled && e.code === 'network' && Date.now() - (job.netSince || Date.now()) < NET_RETRY_FOR;
-    if (!job.cancelled && RETRY_CODES.has(e.code || 'unknown') && (netWait || (job.attempts || 0) < RETRY_DELAYS.length)) {
+    if (!job.cancelled && rules.shouldRetry(e.code, job.attempts, netWait, RETRY_DELAYS.length)) {
       job.attempts = (job.attempts || 0) + 1;
       if (e.code === 'network' && !job.netSince) job.netSince = Date.now();
       // The first lost connection of an outage counts as "the host is down": the first probe that reaches it again
@@ -2003,14 +2059,14 @@ function validOption(option) {
   }
   if (option.kind === 'thumbnail') return { kind: 'thumbnail' };
   if (option.kind === 'file') {
-    const name = String(option.name || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim().slice(0, 150);
+    const name = cleanFileName(option.name);
     // The browser extension sends the page's cookies for links that only work while logged in (cPanel, Drive, intranets).
     const cookie = typeof option.cookie === 'string' ? option.cookie.replace(/[\r\n\u0000-\u001f]/g, '').trim().slice(0, 16384) : '';
     // What the browser saw for this download, so the helper can refuse a page that replaced the file.
     const expect = option.expect && typeof option.expect === 'object'
       ? { contentType: String(option.expect.contentType || '').slice(0, 200), disposition: String(option.expect.disposition || '').slice(0, 500) }
       : null;
-    return { kind: 'file', name: /^\.+$/.test(name) ? '' : name, referer: validUrl(option.referer) || '', ...(cookie && cookie.includes('=') ? { cookie } : {}), ...(expect && (expect.contentType || expect.disposition) ? { expect } : {}) };
+    return { kind: 'file', name, referer: validUrl(option.referer) || '', ...(cookie && cookie.includes('=') ? { cookie } : {}), ...(expect && (expect.contentType || expect.disposition) ? { expect } : {}) };
   }
   const time = Number(option.time);
   if (option.kind === 'frame' && Number.isFinite(time) && time >= 0 && time <= 1e7) return { kind: 'frame', time: Math.round(time * 10) / 10 };
@@ -2064,19 +2120,6 @@ function formatClock(sec) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
-// Playlist titles become folder names, so anything Windows rejects has to go.
-function safeFolder(name) {
-  // Up to three levels of subfolder ("Packs/olive film/03 harvest"); anything deeper is dropped.
-  const parts = String(name || '').split(/[\\/]+/).filter(Boolean).slice(0, 3).map((part) => safeFolder1(part)).filter(Boolean);
-  return parts.join(path.sep);
-}
-
-function safeFolder1(name) {
-  const clean = String(name || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/[. ]+$/, '').trim().slice(0, 80);
-  if (!clean || /^\.+$/.test(clean)) return '';
-  return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(clean) ? `_${clean}` : clean;
-}
-
 function createJob(url, title, option, extra = {}) {
   // A job restored after a restart keeps its id, so an open download window goes on following it.
   const id = /^[a-f0-9]{12}$/.test(String(extra.id)) && !jobs.has(extra.id) ? extra.id : crypto.randomBytes(6).toString('hex');
@@ -2112,8 +2155,8 @@ function setOut(job, dir) {
 }
 const fileNameOf = (job) => {
   if (job.option.name) return job.option.name;
-  try { const n = decodeURIComponent(new URL(job.url).pathname.split('/').pop() || ''); if (n && /\.[a-z0-9]{1,8}$/i.test(n)) return n.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').slice(0, 150); } catch { /* not a URL path */ }
-  return String(job.title || 'download').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').slice(0, 150);
+  try { const n = decodeURIComponent(new URL(job.url).pathname.split('/').pop() || ''); if (cleanFileName(n) && /\.[a-z0-9]{1,8}$/i.test(n)) return cleanFileName(n); } catch { /* not a URL path */ }
+  return cleanFileName(job.title) || 'download';
 };
 
 // Asks the app where this download should go. No answer (app closed, window ignored for 10 minutes) = the
@@ -2130,8 +2173,8 @@ async function askWhere(job) {
     if (!r || r.cancel) { job.status = 'cancelled'; if (job.earlyDir) removePartial(job.earlyDir); pump(); return; }
     if (typeof r.dir === 'string' && path.isAbsolute(r.dir)) setOut(job, path.resolve(r.dir));
     if (file && typeof r.name === 'string') {
-      const name = r.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim().slice(0, 150);
-      if (name && !/^\.+$/.test(name)) job.option.name = name;
+      const name = cleanFileName(r.name);
+      if (name) job.option.name = name;
     }
     if (r.overwrite === true) job.force = true;
     if (validChecksum(r.checksum)) job.checksum = validChecksum(r.checksum);
@@ -2189,7 +2232,7 @@ async function moveParts(job, from, to) {
   if (from !== to && fs.existsSync(to) && fs.readdirSync(to).some((n) => !/\.aria2(__temp)?$/.test(n))) { removePartial(from); return; }
   await fs.promises.mkdir(to, { recursive: true });
   for (const n of names) {
-    const target = path.join(to, data && n === data ? name : data && n === `${data}.aria2` ? `${name}.aria2` : n);
+    const target = path.join(to, data && n === data ? name : data && n.startsWith(`${data}.aria2`) ? name + n.slice(data.length) : n);
     try { await fs.promises.rename(path.join(from, n), target); } catch (e) {
       if (e.code !== 'EXDEV') throw e;
       // Another drive: copied without blocking the helper (a blocked helper is restarted by the app).

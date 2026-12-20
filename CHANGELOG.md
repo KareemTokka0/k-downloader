@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+Found by random tests of the helper's sensitive rules (`helper/rules.js`, `tests/contracts-test.js`,
+`tests/resume-fuzz-test.js`):
+- A site that sends ".." as the file name no longer stops the helper; a link with a broken % is saved instead of failing.
+- A site that cannot continue a file: an interrupted download starts over instead of trying again for a day without end.
+- A final answer such as HTTP 400, 410 or 451 stops the download at once, also after some bytes and for video links.
+- A web page that begins with a comment, a PHP error or UTF-16 is no longer saved as the file.
+- The queue is written whole and at most 0.3 s after a change: two quick restarts no longer lose it. A damaged queue,
+  settings, history or unfinished file no longer stops the helper at every start, nor does a temp folder still in use.
+- Parts whose progress file is missing or damaged are not trusted: the download starts over. Before, it could end at its
+  full size with zeros inside, or try for ever.
+- A finished download is no longer shown as failed when another program has the history file open for a moment.
+- A link that ends in a Windows device name (NUL) is saved as "_NUL".
+
 ## 3.16.1 (2026-12-14)
 - A finished download whose file was deleted or moved outside the app says **File missing** in the Downloads list
   (it said "—") and is no longer counted under Finished; it still shows under All and its category.

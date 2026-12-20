@@ -36,6 +36,10 @@ const T = {
     urlBad: 'This is not a web link (it starts with http:// or https://).',
     sizeDiffers: (a, b) => `This link is a different file: its size is ${a}, this download is ${b}. Copy the link of the same file.`,
     refreshFailed: (e) => `The link could not be used: ${e}`,
+    haveTitle: 'You already have this file', haveText: (s, d) => `${s}, downloaded on ${d}. It is still here:`, haveKeep: 'Keep this one', haveAnyway: 'Download anyway',
+    listTitle: 'This file is already in your list', listText: (s, p) => `${s}${p ? ` · ${p}%` : ''}`, listGo: 'Go to it',
+    haveRest: 'The new copy waits after its first 512 MB until you choose. If you keep this one, the new part is deleted.',
+    hadGone: (d) => `You downloaded this file on ${d}; it is not there any more.`, hadBad: (d) => `The copy from ${d} was damaged.`,
     silentNext: 'Next time start right away, without this window:', silentHost: (h) => `files from ${h}`, silentExt: (x) => `every .${x} file`,
     adviceHdd: (d, b) => `${d} is a hard disk: a big file starts and writes slower there. ${b} is an SSD with room.`, adviceHddOnly: (d) => `${d} is a hard disk: a big file starts and writes slower there.`,
     adviceSpace: (d, b) => `${d} does not have room for this file; ${b} does.`, adviceUse: (b) => `Save on ${b}`, ssd: 'SSD', hdd: 'HDD',
@@ -77,6 +81,10 @@ const T = {
     urlBad: 'ده مش رابط (لازم يبدأ بـ http:// أو https://).',
     sizeDiffers: (a, b) => `الرابط ده لملف تاني: حجمه ${a} والتحميل ده ${b}. انسخ رابط نفس الملف.`,
     refreshFailed: (e) => `الرابط ما نفعش: ${e}`,
+    haveTitle: 'الملف ده عندك قبل كده', haveText: (s, d) => `${s}، نزل يوم ${d}، ولسه موجود هنا:`, haveKeep: 'خليني على ده', haveAnyway: 'حمّله برضه',
+    listTitle: 'الملف ده في القايمة دلوقتي', listText: (s, p) => `${s}${p ? ` · ${p}%` : ''}`, listGo: 'روح له',
+    haveRest: 'النسخة الجديدة بتستنى بعد أول 512 ميجا لحد ما تختار. لو خليك على اللي عندك، الجزء الجديد بيتمسح.',
+    hadGone: (d) => `الملف ده نزلته يوم ${d}، وما بقاش موجود.`, hadBad: (d) => `النسخة بتاعة ${d} كانت بايظة.`,
     silentNext: 'المرة الجاية ابدأ على طول من غير الشباك ده:', silentHost: (h) => `الملفات من ${h}`, silentExt: (x) => `كل ملف .${x}`,
     adviceHdd: (d, b) => `${d} هارد عادي (HDD): الملف الكبير بيبدأ ويتكتب أبطأ عليه. ${b} SSD وفيه مكان.`, adviceHddOnly: (d) => `${d} هارد عادي (HDD): الملف الكبير بيبدأ ويتكتب أبطأ عليه.`,
     adviceSpace: (d, b) => `${d} مفيهوش مكان للملف ده، و${b} فيه.`, adviceUse: (b) => `احفظ على ${b}`, ssd: 'SSD', hdd: 'HDD',
@@ -94,6 +102,7 @@ let drives = [];
 let job = null;
 let mode = 'ask';
 let timer = null;
+let haveOpen = false; // the file is here already: that question comes before the form
 let overwrite = false; // the user chose to replace a file of the same name
 let dupFor = '';
 let target = ''; // the folder chosen in the progress window for Try again / Resume (empty = where it was)
@@ -167,8 +176,29 @@ const validDir = (p) => /^[A-Za-z]:\\/.test(p || '') || /^\\\\[^\\]+\\[^\\]+/.te
 
 /* ---------- ask ---------- */
 
+const dayOf = (at) => (at ? new Date(at).toLocaleDateString(L === 'ar' ? 'ar-EG' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '—');
+// 3.16.2: the same file is on the disk, or in the list now. One question, before the form; the download goes on behind it.
+function renderHave() {
+  const p = ctx.params; const x = p.have; const inList = x.state === 'list';
+  $('title').textContent = p.name || p.title || '';
+  $('meta').textContent = p.size ? t('size', bytes(p.size)) : '';
+  $('have-title').textContent = t(inList ? 'listTitle' : 'haveTitle');
+  $('have-text').textContent = inList ? t('listText', t(x.status), x.percent) : t('haveText', bytes(x.size), dayOf(x.at));
+  $('have-file').textContent = inList ? x.name : x.file;
+  $('have-early').textContent = t('haveRest');
+  $('buttons').replaceChildren(
+    ...(inList ? [] : [button(t('openFolder'), () => window.kdw.showFile(x.file, ''))]),
+    button(t('haveAnyway'), () => { haveOpen = false; show(); }),
+    button(t(inList ? 'listGo' : 'haveKeep'), () => window.kdw.answer({ cancel: true, keep: true, go: inList }), 'btn primary'),
+  );
+}
 function renderAsk() {
   const p = ctx.params;
+  $('have').hidden = !haveOpen; $('ask').hidden = haveOpen;
+  if (haveOpen) { renderHave(); return; }
+  const had = p.have && ['gone', 'bad'].includes(p.have.state) ? p.have : null;
+  $('had').hidden = !had;
+  if (had) $('had').textContent = t(had.state === 'gone' ? 'hadGone' : 'hadBad', dayOf(had.at));
   const folder = $('folder').value;
   const drive = driveOf(folder);
   const free = freeOf(folder);
@@ -576,6 +606,7 @@ async function pollEarly() {
 
 function show() {
   $('ask').hidden = mode !== 'ask';
+  if (mode !== 'ask') $('have').hidden = true;
   $('progress').hidden = mode !== 'progress';
   render();
   if (mode === 'progress' && !timer) { poll(); timer = setInterval(poll, 1000); }
@@ -590,6 +621,7 @@ function show() {
   mode = ctx.asking ? 'ask' : 'progress';
   if (ctx.asking) {
     const p = ctx.params;
+    haveOpen = Boolean(p.have && ['have', 'list'].includes(p.have.state));
     $('name').value = p.name || '';
     $('name').closest('section').querySelector('label[for="name"]').hidden = p.kind !== 'file';
     $('name').hidden = p.kind !== 'file';

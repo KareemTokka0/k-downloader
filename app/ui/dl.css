@@ -73,6 +73,10 @@ select.field { padding: 4px 8px; }
 .actions { margin-top: auto; padding-top: 14px; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); }
 .credit { font-size: 11px; }
 .dup { margin-top: 8px; }
+.have b { display: block; font-size: 17px; color: #fbbf24; }
+.have p { margin: 10px 0 6px; line-height: 1.5; }
+.have .path { overflow-wrap: anywhere; unicode-bidi: isolate; }
+html[dir=rtl] .have .path { text-align: right; }
 .small-gap { gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 /* The footer (Cancel / Later / Start) always shows: a long middle part (same-name notice, space notes) scrolls. */
 #ask, #progress { flex: 1 1 auto; min-height: 0; overflow-y: auto; }

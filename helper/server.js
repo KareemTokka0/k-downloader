@@ -742,6 +742,8 @@ function publicJob(j, withPath) {
     checksum: j.checksum || null, verify: j.verify || null, scan: j.scan || null, extracted: j.extracted || null, expired: j.errorCode === 'expired',
     // 3.16: extra links for the same file, the archive test, and a move to another drive.
     mirrors: j.mirrors || [], archive: j.archive || null,
+    // 3.16.2: the same file is here already, or in the list.
+    ...(j.have && ['have', 'list'].includes(j.have.state) && !['done', 'cancelled'].includes(j.status) ? { have: withPath ? j.have : { state: j.have.state } } : {}),
     ...(j.moving ? { moving: withPath ? j.moving : { percent: j.moving.percent } } : {}), ...(j.moveError ? { moveError: j.moveError } : {}),
     // Not enough space: how much is needed and free, and every drive, so the app can offer one with room.
     ...(j.space ? { space: j.space, drives: drives() } : {}),
@@ -2235,6 +2237,36 @@ const fileNameOf = (job) => {
   return cleanFileName(job.title) || 'download';
 };
 
+/* ---------- is this file here already? (3.16.2) ---------- */
+const EARLY_WITH_COPY = Number(process.env.KD_TEST_EARLY_MAX) || 512 * 1024 * 1024;
+function findHave(job) {
+  const wanted = { url: job.url, name: fileNameOf(job), size: job.size || 0 };
+  const known = rules.plainFileName(wanted.name);
+  // Only entries that can match are looked up on the disk: a sleeping hard disk is not woken for the others.
+  const past = history.filter((h) => !isReport(h) && h.file && (h.url === job.url || rules.plainFileName(path.basename(h.file)) === known))
+    .map((h) => ({ url: h.url, file: h.file, size: h.size || 0, at: h.at || 0, bad: Boolean(h.archive && h.archive.state === 'bad'), onDisk: (() => { try { return fs.statSync(h.file).size; } catch { return -1; } })() }));
+  const list = [...jobs.values()].filter((j) => j !== job && j.order < job.order && j.option.kind === 'file' && ['queued', 'running', 'paused', 'error', 'asking'].includes(j.status) && !cancellingNow(j))
+    .map((j) => ({ id: j.id, url: j.url, name: fileNameOf(j), size: j.size || j.total || 0, status: shownStatus(j), percent: j.percent }));
+  return rules.alreadyHave(wanted, past, list);
+}
+// Downloads without a window (batches, queues, "start right away"): the row gets a mark, nothing waits for it. The size
+// is asked for only when a name is known already, one site at a time.
+let haveChain = Promise.resolve();
+function markHave(job) {
+  if (job.option.kind !== 'file' || job.option.fallbackUrl || job.force) return;
+  job.have = findHave(job);
+  if (job.have || job.size) return;
+  const name = rules.plainFileName(fileNameOf(job));
+  const maybe = history.some((h) => !isReport(h) && h.file && rules.plainFileName(path.basename(h.file)) === name)
+    || [...jobs.values()].some((j) => j !== job && j.order < job.order && j.option.kind === 'file' && rules.plainFileName(fileNameOf(j)) === name);
+  if (!maybe) return;
+  haveChain = haveChain.then(async () => {
+    if (!jobs.has(job.id) || ['done', 'cancelled'].includes(job.status)) return;
+    if (!job.size) job.size = await headSize(job).catch(() => 0);
+    if (job.size) job.have = findHave(job);
+  }).catch(() => {});
+}
+
 // Asks the app where this download should go. No answer (app closed, window ignored for 10 minutes) = the
 // default folder, so nothing ever waits forever.
 async function askWhere(job) {
@@ -2243,10 +2275,16 @@ async function askWhere(job) {
     const size = file ? await headSize(job).catch(() => 0) : 0;
     if (size) job.size = size;
     if (file && job.status === 'asking') startEarly(job);
-    const r = await runInApp('ask.save', { id: job.id, kind: file ? 'file' : 'folder', title: job.title, label: job.label, name: fileNameOf(job), dir: job.out, size, url: job.url, drives: drives(), queues: queueState().queues.map((q) => ({ id: q.id, name: q.name, main: q.main })) }, 0, { waitUser: true });
+    if (file) job.have = findHave(job);
+    const r = await runInApp('ask.save', { id: job.id, kind: file ? 'file' : 'folder', title: job.title, label: job.label, name: fileNameOf(job), dir: job.out, size, url: job.url, have: job.have || null, drives: drives(), queues: queueState().queues.map((q) => ({ id: q.id, name: q.name, main: q.main })) }, 0, { waitUser: true });
     await stopEarly(job);
     if (job.status !== 'asking') return;
-    if (!r || r.cancel) { job.status = 'cancelled'; if (job.earlyDir) removePartial(job.earlyDir); pump(); return; }
+    if (!r || r.cancel) {
+      job.status = 'cancelled';
+      // He keeps the file he has: only what this download brought goes; parts from an older try of it stay listed.
+      if (job.earlyDir && r && r.keep && job.earlyOlder) { job.partialDir = job.earlyDir; rememberUnfinished(job); } else if (job.earlyDir) removePartial(job.earlyDir);
+      pump(); return;
+    }
     if (typeof r.dir === 'string' && path.isAbsolute(r.dir)) setOut(job, path.resolve(r.dir));
     if (file && typeof r.name === 'string') {
       const name = cleanFileName(r.name);
@@ -2288,9 +2326,15 @@ function startEarly(job) {
   if (!home) return;
   job.earlyHome = home;
   job.earlyDir = partialDirOf({ ...job, out: home });
+  job.earlyOlder = partBytes(job.earlyDir) > 0;
+  // A file he may have already: no second big copy while he decides. It starts like any other, and rests at 512 MB; the
+  // answer "Download anyway" goes on from there.
+  const rest = setInterval(() => {
+    if (job.have && ['have', 'list'].includes(job.have.state) && job.proc && (job.total || 0) * (job.percent || 0) / 100 >= EARLY_WITH_COPY) { clearInterval(rest); killTree(job.proc); }
+  }, 250);
   job.early = downloadFileOnce(job, { early: true, dir: job.earlyDir })
     .catch((e) => { job.earlyError = (e && e.code) || 'unknown'; })
-    .finally(() => { job.early = null; job.speed = 0; job.eta = 0; });
+    .finally(() => { clearInterval(rest); job.early = null; job.speed = 0; job.eta = 0; });
 }
 async function stopEarly(job) {
   if (!job.early) return;
@@ -2907,6 +2951,7 @@ async function route(req, res) {
       const option = validOption({ kind: 'file', name: nameFromUrl(url) });
       const job = createJob(url, option.name || url, option, { ...target, hold: later });
       if (later) Object.assign(job, { later: true, queue: qid(queueOf(body.queue)), status: 'queued' });
+      markHave(job);
       return job.id;
     });
     pump();
@@ -2986,7 +3031,7 @@ async function route(req, res) {
     if (mirrors.length) { job.mirrors = mirrors; if (mainSize) job.size = mainSize; }
     if (later) { job.later = true; job.queue = qid(queueOf(body.queue)); }
     if (!ask && job.status === 'asking') { job.status = 'queued'; pump(); }
-    if (ask) askWhere(job);
+    if (ask) askWhere(job); else markHave(job);
     return send(res, 200, { ...publicJob(job, wantsPaths(req)), ...(mirrorsRefused.length ? { mirrorsRefused } : {}) });
   }
   // Unfinished downloads: list, resume (same folder, so the parts already on disk are reused), delete.

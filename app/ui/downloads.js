@@ -65,7 +65,7 @@ const T = {
     safety: 'After a download', scanAfter: 'Scan each finished file with Windows Defender', scanHelp: 'A file with a virus is quarantined by Defender, and the list says so.',
     extractIn: 'Extract archives (zip, rar, 7z) by themselves, in:', extractDelete: 'Delete the archive after extracting',
     sounds: 'Sounds', soundDone: 'A download finished', soundFailed: 'A download failed', soundQueue: 'The queue finished',
-    mk: { archiveOk: 'Archive OK', archiveBad: 'Damaged', archiveRun: 'Testing', archiveWait: 'Test waits', moveErr: 'Move failed', verifyOk: 'Matches', verifyBad: 'Differs', verifyRun: 'Checking', scanClean: 'Clean', scanInfected: 'Virus', scanRun: 'Scanning', expired: 'Link expired', extracted: 'Extracted' },
+    mk: { have: 'Already here', inList: 'Twice in the list', archiveOk: 'Archive OK', archiveBad: 'Damaged', archiveRun: 'Testing', archiveWait: 'Test waits', moveErr: 'Move failed', verifyOk: 'Matches', verifyBad: 'Differs', verifyRun: 'Checking', scanClean: 'Clean', scanInfected: 'Virus', scanRun: 'Scanning', expired: 'Link expired', extracted: 'Extracted' },
     mkTitle: { archiveOk: 'Every file inside the archive was read without an error', archiveRun: 'Reading the archive through at low priority', archiveWait: 'Waits for the game or the other download on this disk', verifyOk: 'The file matches its SHA-256 / MD5 code 100%', verifyBad: 'Different from its code: the file is damaged or tampered with', scanClean: 'Windows Defender: clean', scanInfected: 'Windows Defender found a virus and quarantined it', expired: 'The site\'s link expired: open the download window and paste a fresh link' },
   },
   ar: {
@@ -128,7 +128,7 @@ const T = {
     safety: 'بعد التحميل', scanAfter: 'افحص كل ملف يخلص بـ Windows Defender', scanHelp: 'الملف اللي فيه فيروس Defender بيحجزه، والقايمة بتقول كده.',
     extractIn: 'فك الملفات المضغوطة (zip و rar و 7z) لوحدها، في:', extractDelete: 'امسح الملف المضغوط بعد ما يتفك',
     sounds: 'الأصوات', soundDone: 'تحميل خلص', soundFailed: 'تحميل فشل', soundQueue: 'الطابور خلص',
-    mk: { archiveOk: 'المضغوط سليم', archiveBad: 'بايظ', archiveRun: 'بيتختبر', archiveWait: 'الاختبار مستني', moveErr: 'النقل فشل', verifyOk: 'سليم', verifyBad: 'مختلف', verifyRun: 'بيتشيك', scanClean: 'نضيف', scanInfected: 'فيروس', scanRun: 'بيتفحص', expired: 'الرابط انتهى', extracted: 'اتفك' },
+    mk: { have: 'عندك قبل كده', inList: 'متكرر في القايمة', archiveOk: 'المضغوط سليم', archiveBad: 'بايظ', archiveRun: 'بيتختبر', archiveWait: 'الاختبار مستني', moveErr: 'النقل فشل', verifyOk: 'سليم', verifyBad: 'مختلف', verifyRun: 'بيتشيك', scanClean: 'نضيف', scanInfected: 'فيروس', scanRun: 'بيتفحص', expired: 'الرابط انتهى', extracted: 'اتفك' },
     mkTitle: { archiveOk: 'كل ملف جوه المضغوط اتقرا من غير غلط', archiveRun: 'بيقرا المضغوط على أقل أولوية', archiveWait: 'مستني اللعبة أو التحميل التاني على نفس الهارد يخلص', verifyOk: 'الملف مطابق لكود SHA-256 / MD5 بتاعه 100%', verifyBad: 'مختلف عن الكود — الملف بايظ أو متلاعب فيه', scanClean: 'Windows Defender: نضيف', scanInfected: 'Windows Defender لقى فيروس وحجزه', expired: 'رابط الموقع انتهى: افتح شباك التحميل والصق رابط جديد' },
   },
 };
@@ -207,7 +207,7 @@ async function refresh() {
       status, pausing: Boolean(j.pausing), diskBusy: Boolean(j.diskBusy), later: j.later, stage: j.stage, folder: j.file ? dirOf(j.file) : j.out || '', file: j.file || '', category: j.category || catOf(j.title),
       order: j.order || 0, at: 0, kind: j.kind, error: j.error, url: j.url || '',
       verify: j.verify || null, scan: j.scan || null, extracted: j.extracted || null, expired: Boolean(j.expired),
-      archive: j.archive || null, moving: j.moving || null, moveError: j.moveError || '',
+      have: j.have || null, archive: j.archive || null, moving: j.moving || null, moveError: j.moveError || '',
     };
   });
   for (const h of r.history || []) {
@@ -339,6 +339,7 @@ function marks(r) {
   const out = [];
   // First, so a narrow column never cuts it.
   if (isDamaged(r)) out.push(el('button', { type: 'button', class: 'mark act', onclick: (e) => { e.stopPropagation(); again(r); } }, t('again')));
+  if (r.have) { const x = m('warn', r.have.state === 'list' ? 'inList' : 'have'); x.title = r.have.file || r.have.name || ''; out.push(x); }
   if (r.verify === 'ok') out.push(m('ok', 'verifyOk', 'verifyOk'));
   else if (r.verify === 'bad') out.push(m('bad', 'verifyBad', 'verifyBad'));
   else if (r.verify === 'running') out.push(m('', 'verifyRun'));

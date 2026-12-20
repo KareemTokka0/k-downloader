@@ -61,6 +61,7 @@ Since 3.16 the app is one window and **Downloads** is its first page. Paste a li
 - **Start without the window:** tick **Next time start right away** in a download window to skip the Save-as window for that site or that file type; Settings, **Start without the window**, lists and removes them.
 - **Archive test:** each finished rar, zip or 7z is read through once at the lowest priority, paused while you play or while another download writes to the same disk; the list then says **Archive OK** or **Damaged**. Settings turns it off.
 - **Damaged file:** if the test finds a damaged part, a box names it. **Download again** fetches the file from the start and replaces the damaged one when the new one is complete; if the link has expired, start it again from its site.
+- **Already downloaded:** a file you have (same link, or same name and size) is shown before it downloads again: open its folder, keep it, or download anyway. In batches and queues the row is marked **Already here**.
 - **Which drive:** the download window marks each drive SSD or HDD, and says when the folder you picked is on a hard disk or too small and a faster drive has room.
 - **Move to another drive…:** copies a finished file, checks its size, then deletes the original; the list shows the progress.
 - **After sleep or a lost connection** the downloads that were running go on by themselves, with no click.

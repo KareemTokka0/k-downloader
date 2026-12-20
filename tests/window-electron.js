@@ -256,6 +256,24 @@ app.whenReady().then(async () => {
     return 'en, ar';
   });
 
+  await t('download window: a file that is here already, one in the list, one that is gone, in both languages', async () => {
+    const winBy = (x) => [...Hidden.all].find((y) => !y.isDestroyed() && y.webContents.getURL().includes(x));
+    let n = 0; const base = { kind: 'file', title: 'g', name: 'Agents.Of.Mayhem[site].rar', url: 'https://x.test/g?t=2', dir: OUT, size: 26e9, drives: [], queues: [] };
+    const at = new Date(2026, 11, 12).getTime(); const file = path.join('D:\\K Downloader', 'Agents.Of.Mayhem[site].rar');
+    const openOne = async (have) => { const x = `${String(++n).padStart(4, '0')}abcdef01`; let reply; const asked = windows.ask({ ...base, id: x, have }).then((r) => { reply = r; }); const y = await until(() => winBy(x)); await until(async () => y.webContents.executeJavaScript(`document.getElementById('buttons').children.length > 0`)); return { x, y, asked, reply: () => reply, see: () => y.webContents.executeJavaScript(`({ have: !document.getElementById('have').hidden, ask: !document.getElementById('ask').hidden, title: document.getElementById('have-title').textContent, text: document.getElementById('have-text').textContent, file: document.getElementById('have-file').textContent, had: document.getElementById('had').hidden ? '' : document.getElementById('had').textContent, buttons: [...document.querySelectorAll('#buttons button')].map((b) => b.textContent) })`), press: (i) => y.webContents.executeJavaScript(`document.querySelectorAll('#buttons button')[${i}].click()`) }; };
+    for (const l of ['en', 'ar']) {
+      settings.lang = l;
+      let a = await openOne({ state: 'have', file, size: 26e9, at }); let s = await a.see();
+      assert(s.have && !s.ask && s.title && s.file === file && /24\.2|GB/.test(s.text) && s.buttons.length === 3, JSON.stringify(s)); await shot(a.y, `have-${l}`);
+      await a.press(1); s = await until(async () => { const z = await a.see(); return z.ask && z; }, 4000); assert(s && !s.have && !a.reply(), 'Download anyway must show the form'); a.y.close(); await a.asked;
+      a = await openOne({ state: 'have', file, size: 26e9, at }); await a.press(2); await a.asked; assert(a.reply().cancel === true && a.reply().keep === true, JSON.stringify(a.reply()));
+      a = await openOne({ state: 'list', id: 'dddddddddddd', name: base.name, status: 'paused', percent: 43 }); s = await a.see(); assert(s.have && /43%/.test(s.text) && s.buttons.length === 2, JSON.stringify(s)); await shot(a.y, `have-list-${l}`);
+      await a.press(1); await a.asked; assert(a.reply().cancel === true && !('go' in a.reply()), JSON.stringify(a.reply())); const other = await until(() => winBy('dddddddddddd'), 5000); assert(other, 'the other one did not come up'); other.close();
+      for (const state of ['gone', 'bad']) { a = await openOne({ state, file, size: 26e9, at }); s = await a.see(); assert(!s.have && s.ask && s.had, JSON.stringify(s)); if (state === 'gone') await shot(a.y, `have-gone-${l}`); a.y.close(); await a.asked; }
+    }
+    settings.lang = 'en'; return 'en, ar';
+  });
+
   killHelper();
   console.log(`\n${results.filter(Boolean).length}/${results.length} passed`);
   await sleep(500);

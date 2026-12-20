@@ -106,6 +106,9 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
     if (!x || !x.answer) return false;
     const a = x.answer; x.answer = null;
     const result = r && typeof r === 'object' ? r : { cancel: true };
+    // Already in the list: this one is dropped and that one's window comes up.
+    const go = x.params.have && x.params.have.state === 'list' && result.cancel && result.go === true ? x.params.have.id : '';
+    delete result.go;
     if (!result.cancel && result.remember) remember(result.remember);
     delete result.remember;
     if (!result.cancel && typeof result.dir === 'string' && path.isAbsolute(result.dir)) {
@@ -115,6 +118,8 @@ module.exports = function createDownloadWindows({ api, getSettings, saveSettings
     }
     x.win.setAlwaysOnTop(false);
     a(result);
+    if (go && /^[a-f0-9]{12}$/.test(go)) setTimeout(() => open(go, null, null), 100);
+    if (log && result.keep) log('download window: kept the file already here');
     // Started "without the window": it goes on in the list; the "Download complete" box says when it is done.
     if (result.cancel || result.later || (r && r.remember)) setTimeout(() => { if (!x.win.isDestroyed()) x.win.close(); }, 50);
     return true;

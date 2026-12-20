@@ -145,6 +145,23 @@ holds('web pages: real files are never taken for one', (R) => (R.chance(0.5) ? {
   if (TEXTS.includes(start)) assert(!rules.looksLikeHtml(Buffer.from(start + (rest || ''))), 'taken for a page');
 });
 
+/* ---------- is it here already? ---------- */
+const NAMES = ['game.rar', 'Game.rar', 'game (2).rar', 'game (12).RAR', 'game2.rar', 'other.zip', 'game', ''];
+const thing = (R) => ({ url: `u${R.int(1, 4)}`, name: R.pick(NAMES), size: R.pick([0, 100, 100, 200]) });
+const base = (n) => n.toLowerCase().replace(/ \(\d+\)/, '');
+const truly = (a, b) => !(a.size && b.size && a.size !== b.size) && (a.url === b.url || Boolean(a.name && a.size && a.size === b.size && base(a.name) === base(b.name)));
+holds('already here: only the same link, or the same name and size; never two known sizes that differ; the best answer first', (R) => ({
+  want: thing(R), past: R.list(0, 4, () => ({ ...thing(R), bad: R.chance(0.3), on: R.pick(['same', 'same', 'gone', 'changed']) })), list: R.list(0, 2, () => thing(R)),
+}), ({ want, past, list }) => {
+  if (!want || typeof want.url !== 'string' || typeof want.name !== 'string' || !Array.isArray(past) || !Array.isArray(list) || ![...past, ...list].every((x) => x && typeof x.url === 'string' && typeof x.name === 'string')) return;
+  const p = past.map((x, i) => ({ url: x.url, file: `D:\\g\\${x.name}`, size: x.size, at: 1000 - i, bad: x.bad, onDisk: x.on === 'gone' ? -1 : x.on === 'changed' ? x.size + 7 : x.size }));
+  const r = rules.alreadyHave(want, p, list.map((x, i) => ({ id: String(i), status: 'paused', percent: 5, ...x })));
+  const inList = list.some((x) => truly(want, x)); const same = past.map((x) => truly(want, x)); const good = past.some((x, i) => same[i] && !x.bad && x.size > 0 && x.on === 'same');
+  const state = inList ? 'list' : good ? 'have' : past.some((x, i) => same[i] && x.bad && x.on !== 'gone') ? 'bad' : same.some(Boolean) ? 'gone' : null;
+  assert((r ? r.state : null) === state, `said ${r && r.state}, it is ${state}`);
+  if (state === 'have') assert(p.some((x) => x.file === r.file && x.onDisk === x.size && x.at === r.at), 'it points to a file that is not there');
+});
+
 /* ---------- queue.json ---------- */
 const SECRET = 'KDSECRET';
 holds('cookies: never in what goes to queue.json', (R) => ({ ...record(R).option, cookie: `sid=${SECRET}${R.u32()}; ${text(R)}`, extra: R.int(0, 9) }), (v) => {
@@ -203,7 +220,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms, every = 100) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await sleep(every); } };
 const PORT = 17698; const FPORT = 18203;
 const DATA = path.join(BASE, 'data'); const OUT = path.join(BASE, 'out'); const DISK = path.join(BASE, 'disk'); const LOG = path.join(BASE, 'helper.log');
-const FILES = ['queue.json', 'queue-config.json', 'history.json', 'unfinished.json'];
+const FILES = ['queue.json', 'queue.last-good.json', 'queue-config.json', 'history.json', 'unfinished.json', 'notices.json'];
 let helper = null; let token = '';
 const call = (method, route, body) => new Promise((resolve) => {
   const q = http.request({ host: '127.0.0.1', port: PORT, path: route, method, timeout: 8000, headers: { 'Content-Type': 'application/json', 'X-KD-Token': token } }, (r) => {

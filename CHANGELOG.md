@@ -8,6 +8,10 @@
 - **A damaged download list loses nothing in silence.** Every readable entry comes back, the rest is filled from the copy
   saved just before (`queue.last-good.json`), the damaged file is kept as `queue.damaged-<time>.json`, and a box says how
   many downloads could not be read. The list is also written through to the disk, for power cuts.
+- **You already have it.** When the download window opens for a file that is already on the disk (same link, or same name
+  and size), it says where, how big and from when, with **Open folder**, **Keep this one** and **Download anyway**. A file
+  in the list now is offered instead. The new copy rests after 512 MB until the choice, and keeping the old file deletes
+  only the new part. A copy that was deleted or damaged gets one quiet line. Batches and queues get a mark on the row.
 - Restart uses new parts too, so it never meets old ones that are still being deleted.
 
 Found by random tests of the helper's sensitive rules (`helper/rules.js`, `tests/contracts-test.js`,

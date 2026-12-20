@@ -107,6 +107,34 @@ function looksLikeHtml(head) {
   return PAGE_TAG.test(`${text} `);
 }
 
+/* ---------- is it here already? ---------- */
+
+// "Game (2).rar" and "game.rar" are one name: the copy number and the letter case are ours, not the site's.
+const plainFileName = (name) => cleanFileName(name).toLowerCase().replace(/ \(\d{1,3}\)(?=\.[^.]*$|$)/, '');
+
+// requires: wanted = { url, name, size } of a new download (size 0 = not known). past = finished files, newest first, as
+//           { url, file, size, at, bad, onDisk } (onDisk = the size of the file now, -1 = not there). list = downloads
+//           not finished yet, as { id, url, name, size, status, percent }.
+// ensures:  null, or the same file found by its link, or by its name AND its size (links carry tokens that change). Two
+//           known sizes that differ are never the same file. state: 'list' (in the list now) before 'have' (the file is
+//           there, as big as when it finished) before 'bad' (it failed its test) and 'gone' (deleted or changed since).
+function alreadyHave(wanted, past, list) {
+  const name = plainFileName(wanted.name); const size = wanted.size > 0 ? wanted.size : 0;
+  const same = (url, other, otherSize) => {
+    if (size && otherSize > 0 && size !== otherSize) return false;
+    return url === wanted.url || Boolean(name && size && otherSize === size && plainFileName(other) === name);
+  };
+  const now = list.find((j) => same(j.url, j.name, j.size));
+  if (now) return { state: 'list', id: now.id, name: now.name, status: now.status, percent: Math.floor(now.percent || 0) };
+  const found = past.filter((h) => same(h.url, String(h.file).split(/[\\/]/).pop(), h.size));
+  const tell = (h, state) => ({ state, file: h.file, size: h.size, at: h.at });
+  const good = found.find((h) => !h.bad && h.size > 0 && h.onDisk === h.size);
+  if (good) return tell(good, 'have');
+  const bad = found.find((h) => h.bad && h.onDisk >= 0);
+  if (bad) return tell(bad, 'bad');
+  return found.length ? tell(found[0], 'gone') : null;
+}
+
 /* ---------- queue.json ---------- */
 
 // requires: a download's option. ensures: the same without the browser's cookies: they are never written to disk.
@@ -182,4 +210,4 @@ function recoverQueue(text, before = '') {
 }
 const readQueueText = (text) => recoverQueue(text).list;
 
-module.exports = { cleanFileName, cleanFolderName, cleanFolderPath, decodeName, codeOfStatus, classifyError, afterAria2, shouldRetry, looksLikeHtml, withoutSecrets, readQueueText, recoverQueue };
+module.exports = { cleanFileName, cleanFolderName, cleanFolderPath, decodeName, codeOfStatus, classifyError, afterAria2, shouldRetry, looksLikeHtml, withoutSecrets, readQueueText, recoverQueue, alreadyHave, plainFileName };

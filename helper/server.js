@@ -434,17 +434,18 @@ function loadHistory() {
 const history = loadHistory();
 
 // requires: the whole new content of one of the helper's own lists.
-// ensures:  never throws (a finished download must not fail because a virus scanner had a list open for a moment); the
-//           file is replaced whole, or written in place when it stays locked against replacing. false = not saved.
+// ensures:  never throws (a finished download must not fail because a virus scanner had a list open) and never waits (a
+//           helper that waits answers nobody); the file is replaced whole. false = not saved: the caller tries again.
 function replaceFile(file, text) {
-  for (let i = 0; i < 6; i++) {
-    try { fs.writeFileSync(`${file}.tmp`, text); fs.renameSync(`${file}.tmp`, file); return true; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15 * (i + 1)); }
-  }
-  try { fs.writeFileSync(file, text); return true; } catch (e) { console.log(`${path.basename(file)} not saved: ${e.code}`); return false; }
+  try { fs.writeFileSync(`${file}.tmp`, text); fs.renameSync(`${file}.tmp`, file); return true; } catch { return false; }
 }
+const SAVE_AGAIN = 500;
+let historyTimer = 0;
+// ensures: the newest history is on disk at once, or within half a second after another program lets go of the file.
 function saveHistory() {
   // A move in progress is not saved: after a restart it is simply not running any more.
-  replaceFile(HISTORY_FILE, JSON.stringify(history.map((h) => (h.moving ? { ...h, moving: undefined } : h))));
+  const ok = replaceFile(HISTORY_FILE, JSON.stringify(history.map((h) => (h.moving ? { ...h, moving: undefined } : h))));
+  if (!ok && !historyTimer) historyTimer = setTimeout(() => { historyTimer = 0; saveHistory(); }, SAVE_AGAIN);
 }
 // A queue report in the history list (3.16): no file, kind 'report'.
 const isReport = (h) => h && h.kind === 'report';
@@ -517,8 +518,9 @@ function defaultFolder(bucket, sub) {
 
 let queueTimer = 0;
 // ensures: at most 300 ms after a change the queue is on disk, also while changes keep coming (the timer is not pushed
-// back); queue.json is replaced whole, so a helper killed while writing leaves the last good one; no cookies in it.
-function saveQueue() {
+// back); queue.json is replaced whole, so a helper killed while writing leaves the last good one; a locked file is
+// tried again until it is written; no cookies in it.
+function saveQueue(delay = 300) {
   if (queueTimer) return;
   queueTimer = setTimeout(() => {
     queueTimer = 0;
@@ -527,8 +529,8 @@ function saveQueue() {
       paused: j.status === 'paused' || pausingNow(j), later: Boolean(j.later), limit: j.limit || 0, queuePaused: Boolean(j.queuePaused), size: j.size || 0, queue: j.queue || 'main',
       checksum: j.checksum || null, partUrl: j.partUrl || '', gamingPaused: Boolean(j.gamingPaused), mirrors: j.mirrors || [],
     }));
-    replaceFile(QUEUE_FILE, JSON.stringify(pending));
-  }, 300);
+    if (!replaceFile(QUEUE_FILE, JSON.stringify(pending))) saveQueue(SAVE_AGAIN);
+  }, delay);
 }
 function restoreQueue() {
   let text = '';
@@ -1932,9 +1934,16 @@ function queueState() {
   const { speedRules, gaming, scanAfter, extract } = queueCfg;
   return { maxParallel, speedLimit, running, categories, finishedAt, proxy, connections: queueCfg.connections, waiting: queues[0].waiting, queues, speedRules, gaming, scanAfter, extract, archiveTest: queueCfg.archiveTest !== false, effectiveLimit: effectiveLimit(), gamingActive: gamingActive() };
 }
-function pruneJobs() {
-  const finished = [...jobs.values()].filter((j) => !['queued', 'running', 'asking', 'paused'].includes(j.status));
-  for (const j of finished.slice(0, Math.max(0, finished.length - MAX_KEPT_JOBS))) jobs.delete(j.id);
+// ensures: the newest MAX_KEPT_JOBS finished downloads stay listed, and every one for KEEP_LISTED after it ended, so
+// whoever started a big batch (Claude's tools, the extension) still hears how each one ended.
+const KEEP_LISTED = 2 * 3600 * 1000; // Claude's tools wait up to an hour
+function pruneJobs(now = Date.now()) {
+  const finished = [];
+  for (const j of jobs.values()) {
+    if (['queued', 'running', 'asking', 'paused'].includes(j.status)) { j.endedAt = 0; continue; }
+    j.endedAt = j.endedAt || now; finished.push(j);
+  }
+  for (const j of finished.slice(0, Math.max(0, finished.length - MAX_KEPT_JOBS))) if (now - j.endedAt > KEEP_LISTED) jobs.delete(j.id);
 }
 
 async function startJob(job) {

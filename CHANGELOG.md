@@ -11,7 +11,9 @@ Found by random tests of the helper's sensitive rules (`helper/rules.js`, `tests
   settings, history or unfinished file no longer stops the helper at every start, nor does a temp folder still in use.
 - Parts whose progress file is missing or damaged are not trusted: the download starts over. Before, it could end at its
   full size with zeros inside, or try for ever.
-- A finished download is no longer shown as failed when another program has the history file open for a moment.
+- A finished download is no longer shown as failed when another program has the history file open, and the queue and the
+  history are saved as soon as that program lets go.
+- A batch of more than 50 downloads: each one stays listed for two hours after it ends, so Claude's tools count them all.
 - A link that ends in a Windows device name (NUL) is saved as "_NUL".
 
 ## 3.16.1 (2026-12-14)

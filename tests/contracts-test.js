@@ -289,7 +289,17 @@ async function downloads() {
     return r.data && r.data.id ? r.data.id : null;
   };
   const end = (id) => until(async () => { const j = (await call('GET', `/jobs/${id}`)).data; return j && ['done', 'error'].includes(j.status) ? j : null; }, 60000, 250);
-  // All at the same time: the helper forgets the oldest finished downloads once there are many.
+  // What each download was last seen doing, and when, for a failure that says more than "did not finish".
+  const seen = new Map(); let watching = true;
+  const watch = (async () => {
+    while (watching) {
+      const r = await call('GET', '/jobs'); const now = Date.now();
+      for (const j of (r.data && r.data.jobs) || []) { const s = seen.get(j.id); seen.set(j.id, { first: s ? s.first : now, last: now, is: `${j.status}/${j.stage}${j.extra ? ` ${j.extra}` : ''}${j.error ? ` ${j.error}` : ''}` }); }
+      await sleep(100);
+    }
+  })();
+  const lastSeen = (id) => { const s = seen.get(id); return s ? `last ${s.is} ${((s.last - s.first) / 1000).toFixed(1)} s after it was first listed, ${((Date.now() - s.last) / 1000).toFixed(1)} s ago` : 'never listed'; };
+  // Asked only after all are sent: more than 50, and each one must still be listed (the helper once forgot the first).
   const ends = async (ids) => new Map(await Promise.all(ids.filter(Boolean).map(async (id) => [id, await end(id)])));
 
   // Another program (a virus scanner) has the history and the queue open: the file is still a finished download.
@@ -298,7 +308,9 @@ async function downloads() {
     const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { env: { ...process.env, KD_HOLD: DATA }, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     await new Promise((r) => holder.stdout.once('data', r));
     const j = await end(await get('held', { body: Buffer.from('some bytes') }, 'held.bin')); holder.kill();
-    say(Boolean(j) && j.status === 'done', 'history and queue files locked by another program: the download is done', j ? `${j.status} ${j.error}` : 'did not finish');
+    // Nothing else happens now: the lists must still reach the disk by themselves.
+    const saved = await until(() => { try { return JSON.parse(fs.readFileSync(path.join(DATA, 'history.json'), 'utf8')).some((h) => /held\.bin$/.test(h.file)); } catch { return false; } }, 5000);
+    say(Boolean(j) && j.status === 'done' && saved, 'history and queue files locked by another program: the download is done, and saved once they are free', `${j ? `${j.status} ${j.error}` : 'did not finish'}${saved ? '' : ', not in history.json'}`);
   }
 
   let wrong = ''; let n = 0; const named = [];
@@ -307,7 +319,10 @@ async function downloads() {
     const R = rng(SEED + i); const sent = text(R).replace(/[\u0000-\u001f\u007f-\uffff]/g, '').slice(0, 200);
     named.push([sent, await get(`n${i}`, { body: Buffer.from('PK\u0003\u0004 bytes, not a page'), refuse: R.chance(0.5), disposition: R.chance(0.6) ? `attachment; filename="${sent.replace(/"/g, '')}"` : '', path: R.chance(0.5) ? encodeURIComponent(sent) : '100%.bin' }, R.chance(0.4) ? text(R) : '', { folder: `n${i}/${R.chance(0.4) ? text(R) : ''}` })]);
   }
+  await until(async () => { const r = await call('GET', '/jobs'); return r.data && !r.data.jobs.some((j) => ['queued', 'running'].includes(j.status)); }, 90000);
   const saved = await ends(named.map((x) => x[1]));
+  const unfinished = named.filter(([, id]) => id && !saved.get(id)).map(([sent, id]) => `${show(sent)} ${lastSeen(id)}`);
+  if (unfinished.length) wrong = `${unfinished.length} of ${named.length} did not finish: ${unfinished.join('; ')}`;
   for (const [sent, id] of named) {
     if (!id) continue;
     n += 1; const j = saved.get(id);
@@ -344,6 +359,7 @@ async function downloads() {
   await until(async () => (await call('GET', '/jobs')).data.jobs.every((j) => j.status !== 'running'), 8000); await sleep(600);
   const leaks = everything(DATA).filter((f) => fs.readFileSync(f).includes(SECRET)).map((f) => path.basename(f));
   say(waiting === 5 && !leaks.length, 'cookies: in no file of the data folder while five downloads that use them run and stop', leaks.length ? `found in ${leaks}` : `${waiting} downloads in queue.json`);
+  watching = false; await watch;
   await stop(); server.close(); server.closeAllConnections();
 }
 

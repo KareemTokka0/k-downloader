@@ -43,6 +43,7 @@ const PROJECTS = setting('KD_PROJECTS', 'projects') || '';
 const PROJECT_FILE = path.join(DATA, 'project.json');
 const BUCKETS = { brief: '01 Brief', references: '02 References', footage: '03 Footage', photos: '04 Photos', exports: '05 Exports' };
 const QUEUE_FILE = path.join(DATA, 'queue.json');
+const QUEUE_BEFORE = path.join(DATA, 'queue.last-good.json'); // the save before the newest one
 // The download queue, like a download manager's: how many run at once, the speed limit (KB/s, 0 = none), whether
 // the queue of "download later" items is running, and a save folder per category. Changed live by the app.
 const QUEUE_CONFIG_FILE = path.join(DATA, 'queue-config.json');
@@ -464,9 +465,33 @@ function addHistory(job) {
     videoId: job.videoId, key: job.key, url: job.url, title: job.title, label: job.label,
     file: job.file, size: fs.statSync(job.file).size, at: Date.now(),
     ...(job.archive ? { archive: job.archive } : {}),
+    // What "Download again" needs, should the file turn out damaged.
+    ...(job.option.kind === 'file' ? { source: { name: job.option.name || '', referer: job.option.referer || '' } } : {}),
   });
   history.length = Math.min(history.length, MAX_HISTORY);
   saveHistory();
+}
+
+/* ---------- notices: what the user must hear, kept until the app has shown it ---------- */
+const NOTICES_FILE = path.join(DATA, 'notices.json');
+const notices = (() => {
+  try { const l = JSON.parse(fs.readFileSync(NOTICES_FILE, 'utf8')); return (Array.isArray(l) ? l : []).filter((n) => n && /^[a-f0-9]{12}$/.test(String(n.id)) && ['archive', 'queue'].includes(n.kind)); } catch { return []; }
+})();
+let noticesTimer = 0;
+function saveNotices() {
+  if (!replaceFile(NOTICES_FILE, JSON.stringify(notices)) && !noticesTimer) noticesTimer = setTimeout(() => { noticesTimer = 0; saveNotices(); }, SAVE_AGAIN);
+}
+function addNotice(n) {
+  dropNotices((x) => x.kind === n.kind && x.file === n.file);
+  notices.push({ id: crypto.randomBytes(6).toString('hex'), at: Date.now(), ...n });
+  if (notices.length > 50) notices.splice(0, notices.length - 50);
+  saveNotices();
+}
+function dropNotices(test) {
+  let n = 0;
+  for (let i = notices.length - 1; i >= 0; i--) if (test(notices[i])) { notices.splice(i, 1); n += 1; }
+  if (n) saveNotices();
+  return n;
 }
 
 function findDownloaded(videoId, key) {
@@ -517,31 +542,62 @@ function defaultFolder(bucket, sub) {
 /* ---------- queue on disk: unfinished jobs come back after a restart ---------- */
 
 let queueTimer = 0;
+let queueOnDisk = '';
+let queueSpoiled = false; // queue.json on the disk is damaged: it never becomes the last-good copy
+// ensures: true = text is queue.json, on the disk itself (also after a power cut), and the save before it is the last-good
+//          copy. false = not saved, the old file is still there or in the copy.
+function replaceQueue(text) {
+  if (text === queueOnDisk && fs.existsSync(QUEUE_FILE)) return true;
+  try {
+    const fd = fs.openSync(`${QUEUE_FILE}.tmp`, 'w');
+    try { fs.writeSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    if (!queueSpoiled && fs.existsSync(QUEUE_FILE)) fs.renameSync(QUEUE_FILE, QUEUE_BEFORE);
+    fs.renameSync(`${QUEUE_FILE}.tmp`, QUEUE_FILE);
+    queueOnDisk = text; queueSpoiled = false;
+    return true;
+  } catch { return false; }
+}
 // ensures: at most 300 ms after a change the queue is on disk, also while changes keep coming (the timer is not pushed
 // back); queue.json is replaced whole, so a helper killed while writing leaves the last good one; a locked file is
 // tried again until it is written; no cookies in it.
 function saveQueue(delay = 300) {
   if (queueTimer) return;
-  queueTimer = setTimeout(() => {
-    queueTimer = 0;
-    const pending = [...jobs.values()].filter((j) => ['queued', 'running', 'asking', 'paused'].includes(j.status)).sort((a, b) => a.order - b.order).map((j) => ({
-      id: j.id, url: j.url, title: j.title, option: rules.withoutSecrets(j.option), folder: j.folder, base: j.base, videoId: j.videoId, key: j.key, force: j.force, fallbackToFile: j.fallbackToFile, attempts: j.attempts || 0,
-      paused: j.status === 'paused' || pausingNow(j), later: Boolean(j.later), limit: j.limit || 0, queuePaused: Boolean(j.queuePaused), size: j.size || 0, queue: j.queue || 'main',
-      checksum: j.checksum || null, partUrl: j.partUrl || '', gamingPaused: Boolean(j.gamingPaused), mirrors: j.mirrors || [],
-    }));
-    if (!replaceFile(QUEUE_FILE, JSON.stringify(pending))) saveQueue(SAVE_AGAIN);
-  }, delay);
+  queueTimer = setTimeout(() => { queueTimer = 0; if (!writeQueue()) saveQueue(SAVE_AGAIN); }, delay);
+}
+function writeQueue() {
+  const pending = [...jobs.values()].filter((j) => ['queued', 'running', 'asking', 'paused'].includes(j.status)).sort((a, b) => a.order - b.order).map((j) => ({
+    id: j.id, url: j.url, title: j.title, option: rules.withoutSecrets(j.option), folder: j.folder, base: j.base, videoId: j.videoId, key: j.key, force: j.force, fallbackToFile: j.fallbackToFile, attempts: j.attempts || 0,
+    paused: j.status === 'paused' || pausingNow(j), later: Boolean(j.later), limit: j.limit || 0, queuePaused: Boolean(j.queuePaused), size: j.size || 0, queue: j.queue || 'main',
+    checksum: j.checksum || null, partUrl: j.partUrl || '', gamingPaused: Boolean(j.gamingPaused), mirrors: j.mirrors || [],
+  }));
+  return replaceQueue(JSON.stringify(pending));
+}
+// Reads the queue back. ensures: a damaged file is kept beside it under its own name, everything readable comes back
+// (also from the last-good copy), and what could not be read is told to the user, never dropped in silence.
+function readSavedQueue() {
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+  const text = read(QUEUE_FILE); const before = read(QUEUE_BEFORE);
+  if (text === null) return { ...rules.recoverQueue(before === null ? '[]' : before), copy: '' }; // stopped between two renames
+  const r = { ...rules.recoverQueue(text, before || ''), copy: '' };
+  if (!r.damaged) return r;
+  r.copy = path.join(DATA, `queue.damaged-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`);
+  // Copied, not moved: the damaged file stays until the recovered list is on the disk.
+  queueSpoiled = true;
+  try { fs.copyFileSync(QUEUE_FILE, r.copy); } catch { r.copy = ''; }
+  try { for (const n of fs.readdirSync(DATA).filter((x) => /^queue\.damaged-.*\.json$/.test(x)).sort().slice(0, -5)) fs.rmSync(path.join(DATA, n), { force: true }); } catch { /* keep them */ }
+  // Finished after the copy was saved: it does not come back.
+  let savedAt = 0; try { savedAt = fs.statSync(QUEUE_BEFORE).mtimeMs; } catch { /* no copy */ }
+  r.list = r.list.filter((s) => !(s.fromCopy && history.some((h) => h.url === s.url && h.at >= savedAt - 5000)));
+  return r;
 }
 function restoreQueue() {
-  let text = '';
-  try { text = fs.readFileSync(QUEUE_FILE, 'utf8'); } catch { return 0; }
-  const saved = rules.readQueueText(text);
-  let restored = 0;
-  for (const s of saved) {
+  const saved = readSavedQueue();
+  let restored = 0; let lost = saved.lost;
+  for (const s of saved.list) {
     // A plain file's option also holds what only the app adds (the smaller copy, the conversion); others are checked again.
     let option = null;
     try { option = s.option.kind === 'file' ? { ...s.option, edit: EDIT_FORMATS.includes(s.option.edit) ? s.option.edit : undefined } : validOption(s.option); } catch { /* a damaged one is left out */ }
-    if (!validUrl(s.url) || !option) continue;
+    if (!validUrl(s.url) || !option) { lost += 1; continue; }
     restored += 1;
     const job = createJob(s.url, s.title, option, { folder: s.folder, base: s.base, videoId: s.videoId, key: s.key, force: s.force, fallbackToFile: s.fallbackToFile, hold: true, id: s.id });
     job.attempts = Number(s.attempts) || 0;
@@ -563,6 +619,15 @@ function restoreQueue() {
     job.status = s.paused && s.gamingPaused !== true ? 'paused' : 'queued';
   }
   pump();
+  if (lost && !saved.copy) { // readable, but an entry in it is not a download
+    saved.copy = path.join(DATA, `queue.damaged-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`);
+    try { fs.copyFileSync(QUEUE_FILE, saved.copy); } catch { saved.copy = ''; }
+  }
+  if (saved.damaged || lost) {
+    writeQueue(); // at once: a helper stopped now must not lose what was just recovered
+    console.log(`queue: the list was damaged; ${restored} recovered, ${lost}${saved.more ? ' or more' : ''} not readable; copy: ${saved.copy || 'none'}`);
+    if (lost || saved.more) addNotice({ kind: 'queue', read: restored, lost, more: saved.more, file: saved.copy });
+  }
   return restored;
 }
 
@@ -1878,6 +1943,8 @@ function setArchive(file, state, detail = '') {
   const a = { state, detail: String(detail || '').slice(0, 300) };
   for (const j of jobs.values()) if (j.file === file) j.archive = a;
   const h = history.find((x) => !isReport(x) && x.file === file);
+  if (state === 'bad' && h && !(h.archive && h.archive.state === 'bad')) addNotice({ kind: 'archive', file, detail: a.detail, entry: h.id });
+  if (state === 'ok') dropNotices((n) => n.kind === 'archive' && n.file === file);
   if (h && (!h.archive || h.archive.state !== a.state || h.archive.detail !== a.detail)) { h.archive = a; try { saveHistory(); } catch { /* disk */ } }
   if (ARCHIVE_FINAL.includes(state)) { for (const r of archiveWaiters.get(file) || []) r(a); archiveWaiters.delete(file); }
 }
@@ -2284,9 +2351,30 @@ function restartJob(job) {
   if (['running', 'asking'].includes(job.status)) return false;
   if (job.partialDir) { removePartial(job.partialDir); forgetUnfinished(job.partialDir); job.partialDir = ''; }
   Object.assign(job, { status: 'queued', stage: 'prepare', percent: 0, speed: 0, eta: 0, total: 0, file: '', error: '', errorCode: '', space: null, cancelled: false, pausing: false, attempts: 0, notBefore: 0, extra: '', later: false, queuePaused: false, verify: null, scan: null, extracted: null, earlyDone: false });
+  freshParts(job); // the old parts are still being deleted
   job.order = ++orderSeq;
   pump();
   return true;
+}
+// Download again: a finished file that turned out damaged, from its first byte.
+// requires: a history entry whose file failed its test (archive or checksum) and whose link is still known.
+// ensures:  a new download with a parts folder of its own (no old part is ever used), into the same folder and name; the
+//           damaged file is replaced only when the new one is complete. null = not possible.
+const freshParts = (job) => { const u = new URL(job.url); u.hash = `kd-${crypto.randomBytes(4).toString('hex')}`; job.partUrl = u.href; };
+function downloadAgain(h) {
+  const old = [...jobs.values()].find((j) => j.file === h.file && j.status === 'done');
+  const bad = (h.archive && h.archive.state === 'bad') || (old && old.verify === 'bad');
+  const url = validUrl(h.url);
+  if (!bad || !url || !path.isAbsolute(h.file)) return null;
+  const source = h.source && typeof h.source === 'object' ? h.source : {};
+  const option = { kind: 'file', name: path.basename(h.file), referer: validUrl(source.referer) || '', ...(old && old.option.cookie ? { cookie: old.option.cookie } : {}) };
+  const job = createJob(url, option.name, option, { base: path.dirname(h.file), force: true, hold: true, checksum: old && old.checksum });
+  freshParts(job);
+  job.status = 'queued';
+  if (old) jobs.delete(old.id);
+  dropNotices((n) => n.kind === 'archive' && n.file === h.file);
+  pump();
+  return job;
 }
 // Moves a waiting job one place up or down among the jobs that have not finished.
 function moveInQueue(job, dir) {
@@ -2776,6 +2864,7 @@ async function route(req, res) {
     for (const [k, v] of Object.entries(keys)) masked[k] = v ? `••••${String(v).slice(-4)}` : '';
     return send(res, 200, { keys: masked });
   }
+  if (req.method === 'GET' && pathname === '/notices') return send(res, 200, { notices });
   if (req.method === 'GET' && pathname === '/history') {
     // Queue reports (kind 'report') have no file. A move in progress shows its percent (and its target with paths).
     return send(res, 200, { entries: history.map((h) => ({ ...h, file: wantsPaths(req) ? h.file : undefined, exists: Boolean(h.file) && fs.existsSync(h.file), ...(h.moving && !wantsPaths(req) ? { moving: { percent: h.moving.percent } } : {}) })) });
@@ -3091,6 +3180,18 @@ async function route(req, res) {
     return send(res, 200, updateState);
   }
 
+  // Shown to the user by the app: it is not shown again.
+  const nm = pathname.match(/^\/notices\/([a-f0-9]{12})\/seen$/);
+  if (nm) return send(res, dropNotices((n) => n.id === nm[1]) ? 200 : 404, { ok: true });
+  // Download again: by its history entry, or by the finished download still in the list.
+  const am = pathname.match(/^\/(history|jobs)\/([a-f0-9]{12})\/again$/);
+  if (am) {
+    const j = am[1] === 'jobs' ? jobs.get(am[2]) : null;
+    const h = history.find((x) => !isReport(x) && (am[1] === 'jobs' ? j && x.file === j.file : x.id === am[2]));
+    if (!h) return send(res, 404, { error: 'no such entry' });
+    const job = downloadAgain(h);
+    return job ? send(res, 200, publicJob(job, wantsPaths(req))) : send(res, 409, { error: 'This file is not marked as damaged, or its link is not known.' });
+  }
   const hm = pathname.match(/^\/history\/([a-f0-9]{12})\/(reveal|remove|move)$/);
   if (hm) {
     const at = history.findIndex((h) => h.id === hm[1]);

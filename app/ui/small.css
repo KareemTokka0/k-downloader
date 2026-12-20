@@ -24,6 +24,12 @@ body.done { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px 
 .done .never input { accent-color: #16a34a; }
 .done .buttons { display: flex; gap: 8px; align-items: center; }
 
+.done .bad { width: 26px; height: 26px; flex: none; fill: #3b1212; stroke: #f87171; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.notice .name, .notice .meta { flex: none; }
+.notice .text { margin: 0; font-size: 13px; line-height: 1.5; overflow: auto; overflow-wrap: anywhere; }
+.notice .error { color: #f87171; font-size: 12px; }
+.notice .buttons { margin-top: auto; }
+
 body.drop { background: transparent; user-select: none; }
 .drop .box { position: absolute; inset: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 2px solid var(--mid); border-radius: 18px; background: rgba(23, 24, 27, .92); cursor: grab; transition: border-color .15s, transform .15s; }
 .drop .box svg { width: 40px; height: 40px; pointer-events: none; }

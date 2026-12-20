@@ -112,34 +112,74 @@ function looksLikeHtml(head) {
 // requires: a download's option. ensures: the same without the browser's cookies: they are never written to disk.
 const withoutSecrets = (option) => { const { cookie, ...rest } = option || {}; void cookie; return rest; };
 
-// requires: the text of queue.json, whatever happened to it (cut off, filled with zeros, edited by hand).
-// ensures:  never throws; a list of plain records whose url is a text and whose option is an object with a text kind,
-//           every other field either of its own type or left out, option.name a clean file name.
-function readQueueText(text) {
-  let list;
-  try { list = JSON.parse(String(text).replace(/^\ufeff/, '')); } catch { return []; }
-  if (!Array.isArray(list)) return [];
-  const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
+const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
+// requires: one entry of the queue, whatever it is.
+// ensures:  null, or a plain record whose url is a text and whose option is an object with a text kind, every other
+//           field either of its own type or left out, option.name a clean file name.
+function cleanRecord(s) {
   const TYPES = {
     string: ['id', 'title', 'folder', 'base', 'videoId', 'key', 'queue', 'partUrl'],
     boolean: ['force', 'fallbackToFile', 'paused', 'later', 'queuePaused', 'gamingPaused'],
     number: ['attempts', 'limit', 'size'],
   };
-  const out = [];
-  for (const s of list) {
-    if (!isObject(s) || typeof s.url !== 'string' || !isObject(s.option) || typeof s.option.kind !== 'string') continue;
-    const r = { url: s.url, option: withoutSecrets(s.option) };
-    for (const [type, keys] of Object.entries(TYPES)) for (const k of keys) if (typeof s[k] === type && (type !== 'number' || (s[k] >= 0 && s[k] <= Number.MAX_SAFE_INTEGER))) r[k] = s[k];
-    if (isObject(s.checksum)) r.checksum = s.checksum;
-    if (Array.isArray(s.mirrors)) r.mirrors = s.mirrors.filter((m) => typeof m === 'string');
-    if (r.option.kind === 'file') {
-      for (const k of ['name', 'referer', 'fallbackUrl']) if (k in r.option && typeof r.option[k] !== 'string') r.option[k] = '';
-      r.option.name = cleanFileName(r.option.name);
-      if ('expect' in r.option && !isObject(r.option.expect)) delete r.option.expect;
-    }
-    out.push(r);
+  if (!isObject(s) || typeof s.url !== 'string' || !isObject(s.option) || typeof s.option.kind !== 'string') return null;
+  const r = { url: s.url, option: withoutSecrets(s.option) };
+  for (const [type, keys] of Object.entries(TYPES)) for (const k of keys) if (typeof s[k] === type && (type !== 'number' || (s[k] >= 0 && s[k] <= Number.MAX_SAFE_INTEGER))) r[k] = s[k];
+  if (isObject(s.checksum)) r.checksum = s.checksum;
+  if (Array.isArray(s.mirrors)) r.mirrors = s.mirrors.filter((m) => typeof m === 'string');
+  if (r.option.kind === 'file') {
+    for (const k of ['name', 'referer', 'fallbackUrl']) if (k in r.option && typeof r.option[k] !== 'string') r.option[k] = '';
+    r.option.name = cleanFileName(r.option.name);
+    if ('expect' in r.option && !isObject(r.option.expect)) delete r.option.expect;
   }
-  return out;
+  return r;
 }
 
-module.exports = { cleanFileName, cleanFolderName, cleanFolderPath, decodeName, codeOfStatus, classifyError, afterAria2, shouldRetry, looksLikeHtml, withoutSecrets, readQueueText };
+// How the helper writes every entry begins like this, and a title cannot contain it (its quotes are escaped).
+const ENTRY = /\{"id":"([a-f0-9]{12})","url":"/g;
+// requires: a text that begins with "{". ensures: where that object ends (after its "}"), or the text's length.
+function endOfObject(t) {
+  let depth = 0; let quoted = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (quoted) { if (c === '\\') i += 1; else if (c === '"') quoted = false; } else if (c === '"') quoted = true;
+    else if (c === '{') depth += 1; else if (c === '}') { depth -= 1; if (!depth) return i + 1; }
+  }
+  return t.length;
+}
+// requires: the text of queue.json, whatever happened to it (cut off, filled with zeros, edited by hand), and the text
+//           of the copy saved before it ('' = none).
+// ensures:  never throws. list: every entry that is still whole, in order, and from the copy those the damaged file
+//           lost. lost: how many entries could not be read anywhere. more: there may have been others nobody can count.
+//           damaged: the file was not what the helper writes. A healthy file never takes anything from the copy.
+function recoverQueue(text, before = '') {
+  const raw = String(text).replace(/^\ufeff/, '');
+  const read = (t) => { try { const l = JSON.parse(t); return Array.isArray(l) ? l : null; } catch { return null; } };
+  const list = []; const lostIds = []; let lost = 0;
+  const take = (s, id) => { const r = cleanRecord(s); if (r) list.push(r); else if (id) lostIds.push(id); else lost += 1; };
+  const whole = read(raw);
+  if (whole) for (const s of whole) take(s, isObject(s) && typeof s.id === 'string' ? s.id : '');
+  else {
+    const starts = [...raw.matchAll(ENTRY)];
+    starts.forEach((m, i) => {
+      const piece = raw.slice(m.index, i + 1 < starts.length ? starts[i + 1].index : raw.length);
+      const end = endOfObject(piece);
+      let s = null;
+      try { s = JSON.parse(piece.slice(0, end)); } catch { /* cut or changed */ }
+      take(s, m[1]);
+      // Something after it that does not even begin like an entry: one more that is lost.
+      if (s && /[^\s,\]]/.test(piece.slice(end))) lost += 1;
+    });
+  }
+  const damaged = !whole || lost + lostIds.length > 0;
+  if (!damaged) return { list, lost: 0, more: false, damaged };
+  const copy = (read(String(before)) || []).map(cleanRecord).filter(Boolean);
+  const have = new Set(list.map((r) => r.id));
+  // An entry that came back without its own id is still the same download: not a second time from the copy.
+  const known = new Set(copy.map((r) => r.id)); const renamed = new Set(list.filter((r) => !known.has(r.id)).map((r) => r.url));
+  for (const r of copy) if (r.id && !have.has(r.id) && !renamed.has(r.url)) { have.add(r.id); list.push({ ...r, fromCopy: true }); }
+  return { list, lost: lost + lostIds.filter((id) => !have.has(id)).length, more: !whole && !copy.length, damaged };
+}
+const readQueueText = (text) => recoverQueue(text).list;
+
+module.exports = { cleanFileName, cleanFolderName, cleanFolderPath, decodeName, codeOfStatus, classifyError, afterAria2, shouldRetry, looksLikeHtml, withoutSecrets, readQueueText, recoverQueue };

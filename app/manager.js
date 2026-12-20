@@ -11,10 +11,10 @@ const path = require('path');
 const { classify } = require('./clipwatch.js');
 const { createSounds, normalize: soundPrefs } = require('./sounds.js');
 
-const ACTIONS = ['pause', 'resume', 'cancel', 'restart', 'up', 'down', 'limit', 'later', 'remove', 'reveal', 'queue', 'url', 'moveto', 'mirrors'];
+const ACTIONS = ['pause', 'resume', 'cancel', 'restart', 'up', 'down', 'limit', 'later', 'remove', 'reveal', 'queue', 'url', 'moveto', 'mirrors', 'again'];
 const QID = /^(main|q[a-z0-9]{6,12})$/;
 
-module.exports = function createManager({ api, getSettings, saveSettings, icon, showDownload, log, getWin, showMain, onPrefs, doneBox, isWindowOpen }) {
+module.exports = function createManager({ api, getSettings, saveSettings, icon, showDownload, log, getWin, showMain, onPrefs, doneBox, noticeBox, isWindowOpen }) {
   const lang = () => {
     const s = getSettings().lang;
     if (s === 'ar' || s === 'en') return s;
@@ -51,7 +51,7 @@ module.exports = function createManager({ api, getSettings, saveSettings, icon, 
     return api('POST', `/jobs/${id}/${action}`, body || {});
   });
   ipcMain.handle('kdm:history', async (e, id, action, body) => {
-    if (!mine(e) || !validId(id) || !['remove', 'reveal', 'move'].includes(action)) return { status: 400 };
+    if (!mine(e) || !validId(id) || !['remove', 'reveal', 'move', 'again'].includes(action)) return { status: 400 };
     if (action === 'move') return body && typeof body.dir === 'string' && path.isAbsolute(body.dir) ? api('POST', `/history/${id}/move`, { dir: body.dir }) : { status: 400 };
     return api('POST', `/history/${id}/${action}`, {});
   });
@@ -183,6 +183,8 @@ module.exports = function createManager({ api, getSettings, saveSettings, icon, 
   let doneSeen = null;
   let failSeen = null;
   async function noticeDone() {
+    // What the helper keeps until the user has seen it (a damaged archive or list); after a game, not over it.
+    if (noticeBox && !gamingNow) { const n = await api('GET', '/notices'); if (n.status === 200 && n.data) noticeBox.show(n.data.notices); }
     const r = await api('GET', '/jobs');
     if (r.status !== 200 || !r.data) return;
     const jobs = r.data.jobs || [];

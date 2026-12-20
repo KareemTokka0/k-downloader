@@ -1,7 +1,7 @@
 {
   "name": "k-downloader",
   "productName": "K Downloader",
-  "version": "3.16.1",
+  "version": "3.16.2",
   "description": "Kareem Downloader Tool: videos up to 4K, audio, frames and subtitles, ready for editing.",
   "author": "Kareem Waheed (https://www.linkedin.com/in/kareemtokka/)",
   "license": "MIT",
@@ -43,6 +43,8 @@
       "manager.js",
       "donebox.js",
       "done-preload.js",
+      "noticebox.js",
+      "notice-preload.js",
       "dropbox.js",
       "drop-preload.js",
       "own-processes.js",

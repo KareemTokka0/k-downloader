@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 3.16.2 (2026-12-20)
+- **A damaged archive is told, and fixed with one click.** When a finished rar, zip or 7z fails its test, a box names the
+  damaged part and offers **Download again**: from the first byte, with new parts; the damaged file is replaced only when
+  the new one is complete. The same button is on its row in the Downloads list. The box waits while a game runs and comes
+  back after a restart until it was seen.
+- **A damaged download list loses nothing in silence.** Every readable entry comes back, the rest is filled from the copy
+  saved just before (`queue.last-good.json`), the damaged file is kept as `queue.damaged-<time>.json`, and a box says how
+  many downloads could not be read. The list is also written through to the disk, for power cuts.
+- Restart uses new parts too, so it never meets old ones that are still being deleted.
+
 Found by random tests of the helper's sensitive rules (`helper/rules.js`, `tests/contracts-test.js`,
 `tests/resume-fuzz-test.js`):
 - A site that sends ".." as the file name no longer stops the helper; a link with a broken % is saved instead of failing.

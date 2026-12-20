@@ -36,6 +36,14 @@ jobs:
         shell: cmd
         run: bin\node.exe tests\update-test.js
 
+      - name: Contracts (names, retries, web pages, the queue; random inputs, the seed is printed)
+        shell: cmd
+        run: bin\node.exe tests\contracts-test.js
+
+      - name: Pause, resume and kills at random moments (every file compared byte for byte)
+        shell: cmd
+        run: bin\node.exe tests\resume-fuzz-test.js
+
       # A release made by tools\publish-local.ps1 carries the exact installer Karim reviewed and installed (its
       # files.json matches his PC for K Guard). Then this run only tests: it never builds over that release.
       - name: Is this release already published from the reviewed build?

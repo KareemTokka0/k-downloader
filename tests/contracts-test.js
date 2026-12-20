@@ -170,6 +170,34 @@ holds('queue.json: a healthy one comes back whole', (R) => R.list(1, 4, record),
   back.forEach((r, i) => { for (const k of ['id', 'url', 'title', 'folder', 'base', 'later', 'paused', 'size', 'queue']) assert(r[k] === v[i][k], `${k} changed`); });
 });
 
+const unique = (R) => R.list(1, 6, record).map((r, i) => ({ ...r, id: `${i}${r.id.slice(1)}` }));
+// The helper's own text, cut or with some characters changed (never only re-ordered JSON).
+const hurt = (R, t) => { if (R.chance(0.4)) return t.slice(0, R.int(0, t.length)); const a = [...t]; for (let i = R.int(1, 4); i > 0; i--) a[R.int(0, a.length - 1)] = R.pick(['\u0000', '"', '{', '}', '[', ']', ',', 'x', '\ufffd']); return a.join(''); };
+holds('queue.json damaged: every entry still whole comes back, a loss is never silent, the copy fills the rest', (R) => { const list = unique(R); return { list, text: hurt(R, JSON.stringify(list)) }; }, ({ list, text }) => {
+  if (typeof text !== 'string' || !Array.isArray(list) || !list.every((r) => r && r.option && typeof r.option.kind === 'string' && typeof r.url === 'string' && /^[a-f0-9]{12}$/.test(r.id))) return;
+  const alone = rules.recoverQueue(text); const ids = new Set(alone.list.map((r) => r.id));
+  for (const r of list) assert(ids.has(r.id) || !text.includes(JSON.stringify(r)), `an entry that is still whole is lost: ${r.id}`);
+  if (alone.list.length < list.length) assert(alone.lost > 0 || alone.more, 'an entry is gone and nobody is told');
+  const both = rules.recoverQueue(text, JSON.stringify(list));
+  if (!both.damaged) return;
+  for (const r of list) {
+    const back = both.list.filter((x) => x.url === r.url).length; const were = list.filter((x) => x.url === r.url).length;
+    assert(both.list.some((x) => x.id === r.id || x.url === r.url), `not back: ${r.id}`); assert(back <= were, `twice: ${r.url}`);
+  }
+});
+holds('queue.json damaged: the number told is the number lost', (R) => { const list = unique(R); return { list, bad: list.map(() => R.chance(0.3)), how: R.int(0, 1) }; }, ({ list, bad, how }) => {
+  if (!Array.isArray(list) || !Array.isArray(bad) || bad.length !== list.length || !list.every((r) => r && r.option && typeof r.option.kind === 'string' && r.option.kind && typeof r.url === 'string' && /^[a-f0-9]{12}$/.test(r.id))) return;
+  // Spoiled so that it cannot be read: its option, or its id as well. Two spoiled ones side by side without ids look like one.
+  if (how && bad.some((b, i) => b && (bad[i + 1] || !i))) return;
+  const text = `[${list.map((r, i) => (bad[i] ? JSON.stringify(r).replace('"option":{', '"option":\u0000').replace('"id":"', how ? '"id":"\u0000' : '"id":"') : JSON.stringify(r))).join(',')}]`;
+  const n = bad.filter(Boolean).length; const r = rules.recoverQueue(text);
+  assert(r.list.length === list.length - n && r.lost === n, `${n} spoiled; ${r.list.length} back, ${r.lost} told`);
+});
+holds('queue.json healthy: the copy is never used', (R) => ({ now: unique(R), before: unique(R) }), ({ now, before }) => {
+  if (!Array.isArray(now) || !now.every((r) => r && r.option && typeof r.option.kind === 'string' && typeof r.url === 'string')) return;
+  const r = rules.recoverQueue(JSON.stringify(now), JSON.stringify(before)); assert(!r.damaged && !r.lost && r.list.length === now.length && !r.list.some((x) => x.fromCopy), 'something was taken from it');
+});
+
 /* ---------- on a real disk, with a real helper ---------- */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms, every = 100) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await sleep(every); } };

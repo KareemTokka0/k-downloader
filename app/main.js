@@ -357,9 +357,11 @@ const askSave = (p) => downloadWindows.ask(p);
 // The Downloads page's side in the app (the list, the queue, category folders, logins, the scheduler, the "Download
 // complete" box): app/manager.js. Since 3.16.0 the list is the main window's home page, not a window of its own.
 const doneBox = require('./donebox.js')({ icon: ICON, getLang: () => uiLang(), saveSettings, showMain: (p) => showWindow(p), log: (t) => logLine(t) });
+// A damaged archive or a damaged download list is always told: app/noticebox.js.
+const noticeBox = require('./noticebox.js')({ icon: ICON, getLang: () => uiLang(), api, showMain: (p) => showWindow(p), showDownload: (id) => downloadWindows.show(id), above: () => doneBox.isOpen(), log: (t) => logLine(t) });
 const manager = require('./manager.js')({
   api, getSettings: () => settings, saveSettings, icon: ICON, showDownload: (id) => downloadWindows.show(id), log: (t) => logLine(t),
-  getWin: () => win, showMain: (p) => showWindow(p), onPrefs: () => dropBox.apply(), doneBox, isWindowOpen: (id) => downloadWindows.isOpen(id),
+  getWin: () => win, showMain: (p) => showWindow(p), onPrefs: () => dropBox.apply(), doneBox, noticeBox, isWindowOpen: (id) => downloadWindows.isOpen(id),
 });
 // Gaming mode: a full-screen game slows or pauses the downloads (app/gaming.js). Started once the helper is up.
 const gaming = require('./gaming.js').createGaming({ api, log: (t) => logLine(t) });

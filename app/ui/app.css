@@ -237,7 +237,9 @@ body.ar .prog i { margin-inline-start: 0; }
 .st-error { color: #f87171; } .st-done { color: #86efac; } .st-paused { color: var(--muted); } .st-later { color: #fbbf24; }
 .mark { flex: none; margin-inline-start: 6px; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 16px; background: #26282d; color: var(--muted); font-weight: 600; }
 .mark.ok { background: #0f2e22; color: #86efac; }
-.mark.bad { background: #3b1212; color: #f87171; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.mark.bad { flex: 0 1 auto; min-width: 0; background: #3b1212; color: #f87171; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.mark.act { border: 0; background: #15803d; color: #fff; cursor: pointer; }
+.mark.act:hover { background: #166534; }
 .mark.warn { background: #33270b; color: #fbbf24; }
 .empty { padding: 40px; text-align: center; }
 .status { flex: none; padding: 6px 14px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; }

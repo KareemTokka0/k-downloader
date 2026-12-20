@@ -14,6 +14,7 @@ const T = {
     logins: 'Site logins', loginsHelp: 'A user name and password for a site that asks for them before it gives a file (HTTP login). Saved encrypted with your Windows account; never written in plain text or in the log.',
     loginHost: 'site, e.g. files.example.com', loginUser: 'user name', loginPass: 'password', loginNone: 'No logins saved.', loginBad: 'Write the site, the user name and the password.', loginAdded: (h) => `Saved for ${h}.`, loginFail: (e) => `Not saved: ${e}`,
     silentTitle: 'Start without the window', silentHelp: 'Sites and file types for which a download starts right away, without the Save-as window, in the usual folder. Chosen in the download window.', silentNone: 'None yet. Tick "Next time start right away" in a download window to add one.', silentHost: (h) => `Every file from ${h}`, silentExt: (x) => `Every .${x} file`, removeIt: 'Remove',
+    again: 'Download again', againOk: 'It downloads again from the start; the damaged file is replaced when the new one is complete.', againNo: 'It could not start. The link may be gone: download the file again from its site.',
     moveDrive: 'Move to another drive…', moveAsk: 'Pick the folder to move it to', moving: (p, d) => `Moving ${p}% to ${d}`, moveFail: (e) => `Move failed: ${e}`, moved: (d) => `Moved to ${d}.`,
     rep: (n, d, f) => `${n}: ${d} done, ${f} failed`, missing: 'File missing', pause: 'Pause', delete: 'Delete', moveUp: 'Move up', moveDown: 'Move down',
     atOnce: 'At once', conns: 'Connections', connsTitle: 'Connections for one file. Fewer is kinder to a slow line or a strict site.', limit: 'Speed limit', settings: 'Settings', startQueue: '▶ Start queue', stopQueue: '■ Stop queue',
@@ -76,6 +77,7 @@ const T = {
     logins: 'حسابات المواقع', loginsHelp: 'اسم مستخدم وباسورد لموقع بيطلبهم قبل ما يدي الملف (دخول HTTP). بيتحفظوا متشفرين بحساب الويندوز بتاعك، ولا بيتكتبوا عادي ولا في السجل.',
     loginHost: 'الموقع، زي files.example.com', loginUser: 'اسم المستخدم', loginPass: 'الباسورد', loginNone: 'مفيش حسابات محفوظة.', loginBad: 'اكتب الموقع واسم المستخدم والباسورد.', loginAdded: (h) => `اتحفظ لـ ${h}.`, loginFail: (e) => `ما اتحفظش: ${e}`,
     silentTitle: 'ابدأ من غير الشباك', silentHelp: 'مواقع وأنواع ملفات التحميل بيبدأ فيها على طول من غير شباك الحفظ، في الفولدر العادي. بتختارها من شباك التحميل.', silentNone: 'لسه مفيش. علّم على "المرة الجاية ابدأ على طول" في شباك تحميل عشان تضيف.', silentHost: (h) => `كل ملف من ${h}`, silentExt: (x) => `كل ملف .${x}`, removeIt: 'شيل',
+    again: 'حمّله تاني', againOk: 'بينزل تاني من الأول، والملف البايظ هيتستبدل لما الجديد يخلص.', againNo: 'ما بدأش. ممكن اللينك يكون انتهى: حمّل الملف تاني من موقعه.',
     moveDrive: 'انقله لهارد تاني…', moveAsk: 'اختار الفولدر اللي هيتنقل له', moving: (p, d) => `بيتنقل ${p}% لـ ${d}`, moveFail: (e) => `النقل فشل: ${e}`, moved: (d) => `اتنقل لـ ${d}.`,
     rep: (n, d, f) => `${n}: ${d} خلص، ${f} فشل`, missing: 'الملف مش موجود', pause: 'إيقاف مؤقت', delete: 'مسح', moveUp: 'لفوق', moveDown: 'لتحت',
     atOnce: 'مع بعض', conns: 'الاتصالات', connsTitle: 'عدد الاتصالات للملف الواحد. الأقل أريح لخط بطيء أو موقع بيزعل.', limit: 'حد السرعة', settings: 'الإعدادات', startQueue: '▶ شغّل الطابور', stopQueue: '■ وقّف الطابور',
@@ -324,10 +326,19 @@ function drawRows() {
   }));
 }
 
+const isDamaged = (r) => r.status === 'done' && (r.verify === 'bad' || Boolean(r.archive && r.archive.state === 'bad'));
+// A damaged file, from its first byte; it replaces the damaged one when it is complete.
+async function again(r) {
+  const res = r.job ? await window.kdm.act(r.id, 'again') : await window.kdm.history(r.id, 'again');
+  flash(t(res && res.status === 200 ? 'againOk' : 'againNo'));
+  await refresh();
+}
 // Small marks after the name: checksum (K4), Defender scan (K5), extracted (K6), expired link (K7).
 function marks(r) {
   const m = (cls, k, tk) => el('span', { class: `mark ${cls}`, title: tk ? t(`mkTitle.${tk}`) : t(`mk.${k}`) }, t(`mk.${k}`));
   const out = [];
+  // First, so a narrow column never cuts it.
+  if (isDamaged(r)) out.push(el('button', { type: 'button', class: 'mark act', onclick: (e) => { e.stopPropagation(); again(r); } }, t('again')));
   if (r.verify === 'ok') out.push(m('ok', 'verifyOk', 'verifyOk'));
   else if (r.verify === 'bad') out.push(m('bad', 'verifyBad', 'verifyBad'));
   else if (r.verify === 'running') out.push(m('', 'verifyRun'));
@@ -461,6 +472,7 @@ function menu(r, x, y) {
     item(t('speedLimit'), () => setLimit(r), r.job && r.kind === 'file' && active),
     item(t('refreshLink'), () => refreshLink(r), r.job && r.kind === 'file' && ['running', 'queued', 'paused', 'error'].includes(r.status)),
     ...(r.job && active && r.status !== 'running' ? [el('hr'), ...queues().filter((q) => !(r.later && q.id === r.queue)).map((q) => item(t('moveTo', qName(q)), () => act(r, 'queue', { queue: q.id })))] : []),
+    ...(isDamaged(r) ? [item(t('again'), () => again(r))] : []),
     el('hr'),
     item(t('removeEntry'), () => remove(r)),
     item(t('moveDrive'), () => moveTo(r), Boolean(r.file && r.status === 'done' && !r.moving)),

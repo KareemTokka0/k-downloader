@@ -60,6 +60,7 @@ Since 3.16 the app is one window and **Downloads** is its first page. Paste a li
 - **Mirrors:** in the download window, **Add mirror…** gives a second link to the same file; both are used at once. A link to a file of another size is refused.
 - **Start without the window:** tick **Next time start right away** in a download window to skip the Save-as window for that site or that file type; Settings, **Start without the window**, lists and removes them.
 - **Archive test:** each finished rar, zip or 7z is read through once at the lowest priority, paused while you play or while another download writes to the same disk; the list then says **Archive OK** or **Damaged**. Settings turns it off.
+- **Damaged file:** if the test finds a damaged part, a box names it. **Download again** fetches the file from the start and replaces the damaged one when the new one is complete; if the link has expired, start it again from its site.
 - **Which drive:** the download window marks each drive SSD or HDD, and says when the folder you picked is on a hard disk or too small and a faster drive has room.
 - **Move to another drive…:** copies a finished file, checks its size, then deletes the original; the list shows the progress.
 - **After sleep or a lost connection** the downloads that were running go on by themselves, with no click.
@@ -80,7 +81,7 @@ Claude Code: `transcribe` ("write Arabic subtitles for this link from 2:00 to 5:
 ## Built to be relied on
 
 - **Starts itself and stays up.** The app registers a Task Scheduler task that starts it hidden 15 s after sign-in and starts it again if it ever crashes; the app restarts the helper if it stops answering; and Claude Code starts the app by itself when it finds it closed.
-- **Nothing is lost on a restart.** Unfinished downloads are kept in `queue.json` and picked up again when the helper starts; partial files resume.
+- **Nothing is lost on a restart.** Unfinished downloads are kept in `queue.json` and picked up again when the helper starts; partial files resume. If that list is ever damaged (a power cut, a full disk), everything readable comes back, a copy of the damaged list is kept beside it, and a box tells you how many downloads to add again.
 - **Dropped connections are retried** three times (10 s, 30 s, 60 s) before a job is marked failed.
 - **Source health.** Settings shows every search site with its last daily check; a site that used to answer and now gives nothing is marked broken. Claude Code: `check_sources`.
 - **Preflight.** `app\build.cmd` runs `tests\preflight.js` first (syntax, search modules, a real helper doing real downloads, projects, presets, retries); no installer is made unless it passes.

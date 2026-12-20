@@ -232,6 +232,30 @@ app.whenReady().then(async () => {
     assert(s && s.speed === '—', JSON.stringify(await see(w)));
   });
 
+  await t('notice box: a damaged file and a damaged list in both languages; Download again, a dead link, Next and Close', async () => {
+    const calls = []; let answer = 409; const lang = { now: 'en' }; const opened = []; const pages = [];
+    const fake = async (m, r) => { calls.push(r); return r.endsWith('/again') ? { status: answer, data: { id: 'cccccccccccc' } } : { status: 200, data: {} }; };
+    const box = require('../app/noticebox.js')({ icon: path.join(ROOT, 'app', 'icon.ico'), getLang: () => lang.now, api: fake, showMain: (p) => pages.push(p), showDownload: (x) => opened.push(x), above: () => false, log: () => {} });
+    const A = { id: 'aaaaaaaaaaaa', kind: 'archive', entry: 'eeeeeeeeeeee', file: 'D:\\Games\\Agents.Of.Mayhem[site].rar', detail: 'setup-1.bin' };
+    const Q = { id: 'bbbbbbbbbbbb', kind: 'queue', read: 12, lost: 3, more: true, file: 'C:\\Data\\queue.damaged-2026-12-20-05-00-00.json' };
+    const look = () => box.window().webContents.executeJavaScript(`({ title: document.getElementById('title').textContent, name: document.getElementById('name').textContent, text: document.getElementById('text').textContent, main: document.getElementById('main').textContent, close: document.getElementById('close').textContent, error: document.getElementById('error').hidden ? '' : document.getElementById('error').textContent, dir: document.documentElement.dir, fits: document.body.scrollHeight <= innerHeight && document.getElementById('text').scrollHeight <= document.getElementById('text').clientHeight + 1 })`);
+    const press = (b) => box.window().webContents.executeJavaScript(`document.getElementById('${b}').click()`);
+    for (const l of ['en', 'ar']) {
+      lang.now = l; answer = 409; calls.length = 0; opened.length = 0; pages.length = 0;
+      box.show([A, Q]); box.show([A, Q]); // the app asks every few seconds: each comes once
+      let s = await until(async () => { const x = await look(); return x.title && x; }, 10000);
+      assert(s.name === 'Agents.Of.Mayhem[site].rar' && s.text.includes('setup-1.bin') && s.dir === (l === 'ar' ? 'rtl' : 'ltr') && s.close.includes('1') && s.fits, JSON.stringify(s));
+      await shot(box.window(), `notice-archive-${l}`);
+      await press('main'); s = await until(async () => { const x = await look(); return x.error && x; }, 5000);
+      assert(s && s.fits && !calls.some((c) => c.includes('/seen')), `a dead link: ${JSON.stringify(s)} ${calls}`); await shot(box.window(), `notice-failed-${l}`);
+      answer = 200; await press('main'); s = await until(async () => { const x = await look(); return x.text.includes('12') && x; }, 5000);
+      assert(s && s.text.includes('3') && s.fits && !s.name.includes('Agents') || !s.name, JSON.stringify(s)); assert(opened.join() === 'cccccccccccc' && calls.includes('/history/eeeeeeeeeeee/again') && calls.includes('/notices/aaaaaaaaaaaa/seen'), calls.join());
+      await shot(box.window(), `notice-queue-${l}`);
+      await press('main'); assert(await until(async () => !box.isOpen(), 5000) && pages.join() === 'downloads' && calls.filter((c) => c === '/notices/bbbbbbbbbbbb/seen').length === 1, calls.join());
+    }
+    return 'en, ar';
+  });
+
   killHelper();
   console.log(`\n${results.filter(Boolean).length}/${results.length} passed`);
   await sleep(500);

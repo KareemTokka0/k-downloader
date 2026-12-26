@@ -217,7 +217,7 @@ module.exports = function createScraper({ onVerify } = {}) {
 
   // Loads the search page (once per query), shows it if the site wants a human, then scrolls until it has
   // "need" pictures or the page stops giving more.
-  async function scrape({ provider, query, need = 24 }) {
+  async function scrape({ provider, query, need = 24, why = '' }) {
     const site = SITES[provider];
     if (!site) throw new Error(`Unknown image source ${provider}`);
     const q = String(query || '').trim().slice(0, 200);
@@ -238,7 +238,8 @@ module.exports = function createScraper({ onVerify } = {}) {
       if (!t.items.length && await blocked(wc)) {
         // A human can answer the site's check; the window hides again as soon as results appear.
         t.win.show();
-        if (onVerify) onVerify(provider);
+        if (onVerify) onVerify(provider, why || 'search');
+        const shownAt = Date.now();
         const until = Date.now() + VERIFY_MS;
         while (Date.now() < until && !t.win.isDestroyed()) {
           await wait(1000);
@@ -246,6 +247,7 @@ module.exports = function createScraper({ onVerify } = {}) {
           if (t.items.length) break;
         }
         if (!t.win.isDestroyed()) t.win.hide();
+        if (onVerify) onVerify(provider, why || 'search', t.items.length ? `answered after ${Math.round((Date.now() - shownAt) / 1000)} s` : 'not answered');
         if (!t.items.length) throw new Error(`${provider} asked for a verification that was not completed. Search again to retry.`);
       }
     }

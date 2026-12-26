@@ -37,7 +37,7 @@ Updates: the app checks the release page itself (Settings, *Update source*) and 
 | **Subtitles by AI** | whisper.cpp on this PC (CPU, or CUDA on NVIDIA), translation, SRT, embed or burn. |
 | **For the timeline** | H.264, ProRes, DNxHR, 540p proxies, social presets (reel, story, square, portrait, landscape), project folders with buckets. |
 | **Claude Code** | 25 MCP tools: `search_images`, `download_videos`, `build_asset_pack` (a shot list becomes a folder), `download_playlist`, `transcribe`, projects, source health. Registered automatically on every start. |
-| **Built to be relied on** | Runs as a service-like tray app with a start-up task that retries, a queue that survives restarts, retries for flaky sites, a daily health check of every search source, and `app.log`. |
+| **Built to be relied on** | Runs as a service-like tray app with a start-up task that retries, a queue that survives restarts, retries for flaky sites, a health check of every search source, and `app.log`. |
 
 Full user documentation: [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 

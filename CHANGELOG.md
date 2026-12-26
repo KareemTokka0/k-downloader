@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.16.3 (2026-12-26)
+- **No more "are you human" windows out of nowhere.** The search sites are no longer checked on a timer (3 minutes after
+  every start of the helper, then daily), which opened such windows for Pixabay, Yandex and others while nobody was
+  searching. A site is asked only when someone searches, or presses Check now (Claude: check_sources with run). Each
+  real search keeps the sites' health up to date, so a broken site is still named.
+- Every window that asks to prove you are human writes a line to app.log: the site, why (a search from the app or from
+  Claude, or Check now) and how it ended.
+
 ## 3.16.2 (2026-12-20)
 - **A damaged archive is told, and fixed with one click.** When a finished rar, zip or 7z fails its test, a box names the
   damaged part and offers **Download again**: from the first byte, with new parts; the damaged file is replaced only when

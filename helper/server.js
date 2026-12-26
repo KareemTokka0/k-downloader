@@ -3072,8 +3072,9 @@ async function route(req, res) {
         query: body.query, providers: Array.isArray(body.providers) ? body.providers.filter((p) => typeof p === 'string') : null,
         page: Math.min(Math.max(Number(body.page) || 1, 1), 50), perPage: Math.min(Math.max(Number(body.perPage) || 24, 1), 50),
         orientation: ['landscape', 'portrait', 'square'].includes(body.orientation) ? body.orientation : '',
-        appOnline: appOnline(), scrape: (provider, query, need) => runInApp('images.scrape', { provider, query, need }, 200000),
+        appOnline: appOnline(), scrape: (provider, query, need) => runInApp('images.scrape', { provider, query, need, why: searchBy(req) }, 200000),
       });
+      noteSearch('images', result);
       return send(res, 200, result);
     } catch (e) {
       return send(res, e.http || 502, { error: e.message, code: 'network' });
@@ -3082,7 +3083,7 @@ async function route(req, res) {
   if (pathname === '/projects/use') {
     try { return send(res, 200, { current: useProject(String(body.name || '')), root: PROJECTS }); } catch (e) { return send(res, e.http || 500, { error: e.message }); }
   }
-  if (pathname === '/sources/check') return send(res, 200, await checkSources(body.all === true));
+  if (pathname === '/sources/check') return send(res, 200, await checkSources(body.all === true, searchBy(req)));
   if (pathname === '/videos/search') {
     try {
       const result = await videos.search({
@@ -3090,9 +3091,10 @@ async function route(req, res) {
         page: Math.min(Math.max(Number(body.page) || 1, 1), 50), perPage: Math.min(Math.max(Number(body.perPage) || 24, 1), 50),
         orientation: ['landscape', 'portrait', 'square'].includes(body.orientation) ? body.orientation : '',
         minDuration: Math.max(Number(body.minDuration) || 0, 0), maxDuration: Math.max(Number(body.maxDuration) || 0, 0),
-        appOnline: appOnline(), scrape: (provider, query, need) => runInApp('images.scrape', { provider, query, need }, 200000),
+        appOnline: appOnline(), scrape: (provider, query, need) => runInApp('images.scrape', { provider, query, need, why: searchBy(req) }, 200000),
         ytSearch: (query, need) => runInfo(`ytsearch${Math.min(Math.max(need, 1), 100)}:${query}`, ['--flat-playlist']),
       });
+      noteSearch('videos', result);
       return send(res, 200, result);
     } catch (e) {
       return send(res, e.http || 502, { error: e.message, code: 'network' });
@@ -3453,15 +3455,38 @@ server.on('error', (e) => {
   process.exit(1);
 });
 
-/* ---------- source health: a daily look at every search site ---------- */
+/* ---------- source health: what the search sites answered ---------- */
+// 3.16.3: no timer runs a search on its own any more. A site's check can open a window that asks the user to prove he is
+// human, so sites are only asked when someone searches (that search is the check) or presses Check now / check_sources.
+// Who asked, for the app's log line when a site opens such a window.
+const searchBy = (req) => (/^[a-z]{2,10}$/.test(String(req.headers['x-kd-from'] || '')) ? req.headers['x-kd-from'] : 'app');
 
 let sourceHealth = { checked: 0, running: false, sources: {} };
 try { sourceHealth = { ...sourceHealth, ...JSON.parse(fs.readFileSync(SOURCES_FILE, 'utf8')), running: false }; } catch { /* first run */ }
 
+// requires: the result of a real search. ensures: every site that answered is ok, every site that failed is marked (broken
+// when it answered before), the others (no results for this phrase, or not asked) are left as they were.
+let healthTimer = 0;
+function noteSearch(kind, result) {
+  const providers = kind === 'images' ? images.PROVIDERS : videos.PROVIDERS;
+  const found = new Set((result.items || []).map((i) => i.provider));
+  const now = Date.now();
+  for (const id of new Set([...found, ...Object.keys(result.errors || {})])) {
+    if (!providers[id]) continue;
+    const key = `${kind}:${id}`; const previous = sourceHealth.sources[key] || {};
+    const error = found.has(id) ? '' : String(result.errors[id] || '');
+    if (/app not running|needs the app/i.test(error)) continue; // the site was never asked
+    const ok = found.has(id);
+    sourceHealth.sources[key] = { ...previous, ok, count: (result.items || []).filter((i) => i.provider === id).length, error: error.slice(0, 160), at: now, lastOk: ok ? now : previous.lastOk || 0, broken: !ok && Boolean(previous.lastOk), skipped: false, name: providers[id].name, kind, from: 'search' };
+  }
+  sourceHealth.broken = Object.values(sourceHealth.sources).filter((s) => s.broken).map((s) => s.name);
+  if (!healthTimer) healthTimer = setTimeout(() => { healthTimer = 0; try { fs.writeFileSync(SOURCES_FILE, JSON.stringify(sourceHealth)); } catch { /* disk */ } }, 2000);
+}
+
 // Searches one fixed phrase on each source and records how many results came back. A source that used to answer
 // and now gives nothing is marked broken, so a site change shows up before anyone hits it mid-project.
 // Google is only checked on demand (all = true): it may ask for a human check and open a window.
-async function checkSources(all = false) {
+async function checkSources(all = false, by = 'app') {
   if (sourceHealth.running) return sourceHealth;
   sourceHealth.running = true;
   const query = 'coffee cup';
@@ -3478,7 +3503,7 @@ async function checkSources(all = false) {
     if (needsApp && !online) entry = { ok: false, count: 0, error: 'app not running', skipped: true };
     else {
       try {
-        const opts = { query, providers: [id], page: 1, perPage: 5, appOnline: online, scrape: (provider, q, need) => runInApp('images.scrape', { provider, query: q, need }, 120000), ytSearch: (q, need) => runInfo(`ytsearch${need}:${q}`, ['--flat-playlist']) };
+        const opts = { query, providers: [id], page: 1, perPage: 5, appOnline: online, scrape: (provider, q, need) => runInApp('images.scrape', { provider, query: q, need, why: `check now (${by})` }, 120000), ytSearch: (q, need) => runInfo(`ytsearch${need}:${q}`, ['--flat-playlist']) };
         const r = kind === 'images' ? await images.search(opts) : await videos.search(opts);
         const error = r.errors[id] || '';
         entry = { ok: !error && r.items.length > 0, count: r.items.length, error };
@@ -3501,12 +3526,6 @@ async function checkSources(all = false) {
   try { fs.writeFileSync(SOURCES_FILE, JSON.stringify(sourceHealth)); } catch { /* disk */ }
   return sourceHealth;
 }
-// First check a few minutes after start (once the app is up), then every 24 hours; an hourly look fills in a missed one.
-setInterval(() => {
-  const due = Date.now() - (sourceHealth.checked || 0) > 24 * 60 * 60 * 1000;
-  if (due && appOnline() && !sourceHealth.running) checkSources(false);
-}, 60 * 60 * 1000);
-setTimeout(() => { if (Date.now() - (sourceHealth.checked || 0) > 24 * 60 * 60 * 1000 && appOnline()) checkSources(false); }, 3 * 60 * 1000);
 
 setTimeout(autoUpdate, 60 * 1000);
 setInterval(autoUpdate, 60 * 60 * 1000);

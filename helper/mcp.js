@@ -66,7 +66,7 @@ function request(method, route, body) {
     const req = http.request({
       host: '127.0.0.1', port: PORT, path: route, method, timeout: route.startsWith('/images/search') ? 240000 : 70000,
       headers: {
-        'Content-Type': 'application/json', 'X-KD-Token': token(), 'X-KD-Paths': '1',
+        'Content-Type': 'application/json', 'X-KD-Token': token(), 'X-KD-Paths': '1', 'X-KD-From': 'claude',
         ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}),
       },
     }, (res) => {
@@ -341,7 +341,7 @@ const TOOLS = [
   },
   {
     name: 'check_sources',
-    description: 'Health of every search source (photo and footage sites): when each was last checked, how many results the fixed test phrase returned, and which ones are broken (used to answer, now return nothing). Pass run: true to check all of them now (takes a minute or two; Google may open a human-check window).',
+    description: 'Health of every search source (photo and footage sites), as the last searches found it (nothing searches on a timer): when each was last asked, how many results came back, and which ones are broken (used to answer, now return nothing). Pass run: true to check all of them now (takes a minute or two; Google may open a human-check window).',
     inputSchema: { type: 'object', properties: { run: { type: 'boolean' } } },
   },
   {

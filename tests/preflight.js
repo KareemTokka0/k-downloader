@@ -37,6 +37,12 @@ function syntax() {
   const ui = ['index.html', 'app.js', 'i18n.js', 'downloads.js', 'dl.html', 'dl.js', 'clip.html', 'clip.js', 'done.html', 'done.js', 'notice.html', 'notice.js', 'drop.html', 'drop.js'].map((n) => fs.readFileSync(path.join(ROOT, 'app', 'ui', n), 'utf8')).join('\n');
   const inline = ui.match(/style="[^"]*"/g) || [];
   ok('app UI has no inline styles (CSP ignores them)', inline.length === 0, inline.slice(0, 3).join(' | '));
+  // 3.16.3: a search site is asked only when someone searches or presses Check now: its check can open a window that
+  // asks to prove you are human. No timer may call checkSources.
+  const helperCode = fs.readFileSync(path.join(ROOT, 'helper', 'server.js'), 'utf8');
+  // Only two places name it: where it is written, and the route behind Check now and check_sources.
+  const calls = helperCode.split(/\r?\n/).filter((l) => /checkSources\(/.test(l));
+  ok('no timer checks the search sites', calls.length === 2 && calls.some((l) => /^async function checkSources\(/.test(l)) && calls.some((l) => /pathname === '\/sources\/check'/.test(l)), calls.map((l) => l.trim().slice(0, 60)).join(' | '));
 }
 
 async function units() {
@@ -179,6 +185,9 @@ async function live() {
 
   const img = await api('POST', '/images/search', { query: 'coffee cup', providers: ['openverse', 'wikimedia'], perPage: 5 });
   ok('image search (Openverse + Wikimedia)', img.status === 200 && img.data.items.length >= 5, `${img.data.items && img.data.items.length} items ${JSON.stringify(img.data.errors)}`);
+  const siteHealth = (await api('GET', '/sources/health')).data;
+  const ov = siteHealth.sources && siteHealth.sources['images:openverse'];
+  ok('a real search keeps the sites\' health up to date', Boolean(ov && ov.from === 'search' && ov.ok && Date.now() - ov.at < 120000), JSON.stringify(ov));
 
   const vid = await api('POST', '/videos/search', { query: 'coffee', providers: ['youtube', 'dailymotion'], perPage: 4 });
   ok('video search (YouTube + Dailymotion)', vid.status === 200 && vid.data.items.length >= 4, `${vid.data.items && vid.data.items.length} items ${JSON.stringify(vid.data.errors)}`);

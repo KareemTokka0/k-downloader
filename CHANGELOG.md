@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.17.2 (2026-12-28)
+- **Settings, App button:** it no longer pushes the whole app up with black below it. The section buttons scroll
+  the settings page only, and the window itself never scrolls.
+- **Taskbar icon:** the K shows in the taskbar and Start menu again instead of a plain window. On some PCs
+  K Downloader.exe cannot be read by other programs while it runs, so Windows could not take its icon from it; the
+  Start menu shortcut and every window now take the same K icon from resources\assets\logo.ico.
+
 ## 3.17.1 (2026-12-28)
 - **Pixabay Videos gives results again** (none since 25 December): Pixabay now lists the clips inside its results page's
   data, one level deeper; every clip is read wherever it sits, with its page, length, size and author. Clip lengths

@@ -94,10 +94,21 @@ function go(page) {
   if (page === 'setup') renderSetup();
   if (page === 'links') $('links').focus();
   if (page === 'downloads' && window.onDownloadsPage) window.onDownloadsPage();
+  keepTop();
 }
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.page)));
 // Settings: the section chips at the top scroll to their part of the page.
-document.querySelectorAll('.set-nav [data-go]').forEach((b) => b.addEventListener('click', () => $(b.dataset.go).scrollIntoView({ behavior: 'smooth', block: 'start' })));
+// 3.17.2: only the settings page scrolls. scrollIntoView also scrolled the window itself when the section (App, the
+// last one) could not reach the top, which pushed the whole app up and left black below it.
+function goSection(id) {
+  const el = $(id); const box = el.closest('.page');
+  const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 8;
+  box.scrollTo({ top: Math.max(0, Math.min(top, box.scrollHeight - box.clientHeight)), behavior: 'smooth' });
+}
+document.querySelectorAll('.set-nav [data-go]').forEach((b) => b.addEventListener('click', () => goSection(b.dataset.go)));
+// The window itself never scrolls: whatever moves it (a focus, a search box), it goes back at once.
+function keepTop() { const s = document.scrollingElement; if (s && s.scrollTop) s.scrollTop = 0; if (document.body.scrollTop) document.body.scrollTop = 0; }
+window.addEventListener('scroll', keepTop);
 kd.onNavigate(go);
 // A video link chosen from the clipboard popup: open it here to pick a quality.
 kd.onLookup((url) => { go('downloads'); lookup(url); });

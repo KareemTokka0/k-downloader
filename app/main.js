@@ -25,6 +25,27 @@ const DATA = path.join(process.env.LOCALAPPDATA || os.homedir(), 'K Downloader')
 const SETTINGS_FILE = path.join(DATA, 'settings.json');
 const TOKEN_FILE = path.join(DATA, 'pairing-code.txt');
 const ICON = path.join(__dirname, 'icon.ico');
+const APP_ID = 'com.kareemwaheed.kdownloader';
+// 3.17.2: the taskbar and the Start menu take the app's icon from its shortcut, which pointed into K Downloader.exe.
+// On some PCs that exe cannot be read by other programs while it runs (Karim's: "access denied" for Explorer too), so
+// Windows drew a plain window icon. The same K icon as a loose file in resources\assets can always be read.
+const SHELL_ICON = path.join(RESOURCES, 'assets', 'logo.ico');
+function useShellIcon() {
+  if (!app.isPackaged || !fs.existsSync(SHELL_ICON)) return;
+  const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'K Downloader.lnk');
+  try {
+    if (!fs.existsSync(lnk)) return;
+    const now = shell.readShortcutLink(lnk);
+    if (now.icon === SHELL_ICON) return;
+    const ok = shell.writeShortcutLink(lnk, 'update', { icon: SHELL_ICON, iconIndex: 0, appUserModelId: APP_ID });
+    logLine(`Start menu shortcut icon -> assets\\logo.ico: ${ok ? 'done' : 'refused'}`);
+  } catch (e) { logLine(`Start menu shortcut icon: ${e.message}`); }
+}
+// Every window, the main one and the small ones, tells the taskbar the same app and the same readable icon.
+app.on('browser-window-created', (e, w) => {
+  if (!app.isPackaged || !fs.existsSync(SHELL_ICON)) return;
+  try { w.setAppDetails({ appId: APP_ID, appIconPath: SHELL_ICON, appIconIndex: 0, relaunchCommand: `"${process.execPath}"`, relaunchDisplayName: 'K Downloader' }); } catch { /* an older Windows */ }
+});
 const SCRIPT_URL = `http://127.0.0.1:${PORT}/kareem-downloader.user.js`;
 
 let tray = null;
@@ -536,7 +557,8 @@ if (!app.requestSingleInstanceLock()) {
   // The sign-in task starts a hidden copy every 10 minutes as a safety net: that one must not open the window.
   app.on('second-instance', (e, argv) => { if (!argv.includes('--hidden')) showWindow(); });
   app.whenReady().then(async () => {
-    app.setAppUserModelId('com.kareemwaheed.kdownloader');
+    app.setAppUserModelId(APP_ID);
+    useShellIcon();
     fs.mkdirSync(DATA, { recursive: true });
     if (!settings.firstRunDone) firstRun();
     applyAutostart();

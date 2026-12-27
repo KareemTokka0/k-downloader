@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.17.1 (2026-12-28)
+- **Pixabay Videos gives results again** (none since 25 December): Pixabay now lists the clips inside its results page's
+  data, one level deeper; every clip is read wherever it sits, with its page, length, size and author. Clip lengths
+  were always 0 before (the length was misread); they are right now.
+- **The "are you human" check is quick.** Only for a search you start in the app: the site's window comes up in front,
+  over the app, and the app says "Pixabay wants you to confirm you're human. Answer in the window." You answer it; the
+  window closes by itself as soon as the results are there and they show. Closed, or not answered in 90 s: that site
+  only is skipped, "skipped: not confirmed", with Try again; the other sources' results stay. A search from Claude
+  never opens it. The notes now sit right under the source chips.
+
 ## 3.17.0 (2026-12-27)
 - **Footage: what to make of the selected videos.** A bar above the results applies to every selected video: the video,
   an MP3 only, or both; the quality; subtitles made on this PC from the speech, as an SRT file beside the video or burned

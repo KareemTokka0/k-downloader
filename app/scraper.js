@@ -9,7 +9,7 @@ const { BrowserWindow } = require('electron');
 const PARTITION = 'persist:kd-browser';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
 const IDLE_MS = 5 * 60 * 1000;
-const VERIFY_MS = 150 * 1000;
+const VERIFY_MS = Number(process.env.KD_TEST_VERIFY_MS) || 90 * 1000; // the person answers a human check in this time, or the site is skipped
 const MAX_ITEMS = 300;
 
 const enc = (q) => encodeURIComponent(q);
@@ -96,19 +96,34 @@ function pexelsVideoExtract() {
 }
 
 // Pixabay video search: each clip is a schema.org VideoObject whose contentUrl is the small (_tiny) rendition;
-// the same path serves _small, _medium and _large.
+// the same path serves _small, _medium and _large. Since December 2026 the clips sit inside the page's
+// SearchResultsPage (mainEntity.itemListElement[].item), so every VideoObject is taken, wherever it is.
 function pixabayVideoExtract() {
   const out = [];
-  const dur = (iso) => { const m = /T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(iso || ''); return m ? Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0) : 0; };
+  // ISO 8601 ("PT1M12S"); the old pattern matched an empty string before "T" and gave 0 for every clip.
+  const dur = (iso) => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?/.exec(iso || ''); return m ? Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Math.round(Number(m[3] || 0)) : 0; };
+  const found = [];
+  const walk = (v, depth) => {
+    if (!v || typeof v !== 'object' || depth > 8) return;
+    if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
+    if (v['@type'] === 'VideoObject') found.push(v);
+    for (const k of Object.keys(v)) if (v[k] && typeof v[k] === 'object') walk(v[k], depth + 1);
+  };
   for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
     let o; try { o = JSON.parse(s.textContent); } catch { continue; }
-    const list = Array.isArray(o) ? o : [o];
-    for (const v of list) {
-      if (!v || v['@type'] !== 'VideoObject' || !/^https?:.*_tiny\.mp4/.test(v.contentUrl || '')) continue;
+    walk(o, 0);
+  }
+  const seen = new Set();
+  {
+    for (const v of found) {
+      if (!v || !/^https?:.*_tiny\.mp4/.test(v.contentUrl || '') || seen.has(v.contentUrl)) continue;
+      seen.add(v.contentUrl);
       const base = v.contentUrl.replace(/_tiny\.mp4$/, '');
       const files = [{ url: `${base}_tiny.mp4`, w: 0, h: 360, fps: 0 }, { url: `${base}_small.mp4`, w: 0, h: 540, fps: 0 }, { url: `${base}_medium.mp4`, w: 0, h: 1080, fps: 0 }, { url: `${base}_large.mp4`, w: 0, h: 2160, fps: 0 }];
-      const page = v.acquireLicensePage ? new URL(v.acquireLicensePage, location.href).href : '';
-      out.push({ url: files[3].url, preview: v.contentUrl, thumb: v.thumbnailUrl || '', page, title: String(v.name || v.description || '').slice(0, 200), author: '', duration: dur(v.duration), w: 0, h: 0, files });
+      const pageOf = v.url || v.acquireLicensePage || '';
+      const page = pageOf ? new URL(pageOf, location.href).href : '';
+      const author = v.author && typeof v.author === 'object' ? String(v.author.name || '') : String(v.author || '');
+      out.push({ url: files[3].url, preview: v.contentUrl, thumb: v.thumbnailUrl || '', page, title: String(v.name || v.description || '').slice(0, 200), author: author.slice(0, 100), duration: dur(v.duration), w: Number(v.width) || 0, h: Number(v.height) || 0, files });
     }
   }
   return out;
@@ -168,7 +183,10 @@ const SIGNALS = `(() => ({ title: document.title, text: (document.body && docume
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = function createScraper({ onVerify } = {}) {
+// For tests: the readers that run inside a page.
+const READERS = { pixabayVideoExtract };
+
+module.exports = function createScraper({ onVerify, parent } = {}) {
   const tabs = new Map(); // provider -> { win, query, items, at }
 
   function closeIdle() {
@@ -211,7 +229,7 @@ module.exports = function createScraper({ onVerify } = {}) {
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.setAudioMuted(true);
     // Closed by the user: hidden, so the site's check can still be answered. The app's Quit destroys these windows first.
-    win.on('close', (e) => { e.preventDefault(); win.hide(); });
+    win.on('close', (e) => { e.preventDefault(); if (t.checking) t.closedByUser = true; win.hide(); });
     t = { win, query, items: [], at: Date.now(), loaded: false, pageNo: 1, lastPage: false };
     tabs.set(provider, t);
     return t;
@@ -238,19 +256,37 @@ module.exports = function createScraper({ onVerify } = {}) {
       // Some pages draw their pictures a moment after they finish loading.
       for (let i = 0; i < 6 && !t.items.length; i++) { if (i) await wait(1000); t.items = await extract(wc, site); }
       if (!t.items.length && await blocked(wc)) {
-        // A human can answer the site's check; the window hides again as soon as results appear.
-        t.win.show();
-        if (onVerify) onVerify(provider, why || 'search');
+        // 3.17.1: only for a search the person started in the app (never in the background, never for Claude's tools):
+        // the site's own window comes to the front over the app, the person answers it, and it closes by itself as
+        // soon as the results page is there. We never touch the check itself.
+        const asker = String(why || 'app');
+        if (/claude|check now/i.test(asker) && !/\(app\)/.test(asker)) throw new Error(`${provider} asks to confirm you're human: search it in the app to answer.`);
+        const p = typeof parent === 'function' ? parent() : null;
+        if (p && !p.isDestroyed() && p.isVisible()) {
+          const b = p.getBounds(); const w = Math.min(1000, b.width); const hgt = Math.min(760, b.height);
+          t.win.setBounds({ x: Math.round(b.x + (b.width - w) / 2), y: Math.round(b.y + (b.height - hgt) / 2), width: w, height: hgt });
+        } else t.win.center();
+        t.checking = true; t.closedByUser = false;
+        t.win.setAlwaysOnTop(true);
+        t.win.show(); t.win.focus(); t.win.moveTop();
+        if (onVerify) onVerify(provider, asker);
         const shownAt = Date.now();
         const until = Date.now() + VERIFY_MS;
-        while (Date.now() < until && !t.win.isDestroyed()) {
+        let clear = 0;
+        while (Date.now() < until && !t.win.isDestroyed() && !t.closedByUser) {
           await wait(1000);
-          if (!wc.isLoading()) t.items = await extract(wc, site);
+          if (wc.isLoading()) { clear = 0; continue; }
+          t.items = await extract(wc, site);
           if (t.items.length) break;
+          // The check is gone and the page stays still: the site's own results page, even if it has nothing.
+          clear = await blocked(wc) ? 0 : clear + 1;
+          if (clear >= 2) break;
         }
-        if (!t.win.isDestroyed()) t.win.hide();
-        if (onVerify) onVerify(provider, why || 'search', t.items.length ? `answered after ${Math.round((Date.now() - shownAt) / 1000)} s` : 'not answered');
-        if (!t.items.length) throw new Error(`${provider} asked for a verification that was not completed. Search again to retry.`);
+        t.checking = false;
+        if (!t.win.isDestroyed()) { t.win.setAlwaysOnTop(false); t.win.hide(); }
+        const answered = t.items.length > 0 || clear >= 2;
+        if (onVerify) onVerify(provider, asker, answered ? `answered after ${Math.round((Date.now() - shownAt) / 1000)} s` : t.closedByUser ? 'closed without answering' : 'not answered');
+        if (!answered) { t.loaded = false; throw new Error(`${provider} skipped: not confirmed`); }
       }
     }
     let still = 0;
@@ -294,3 +330,4 @@ module.exports = function createScraper({ onVerify } = {}) {
     destroy() { for (const t of tabs.values()) { try { t.win.destroy(); } catch { /* gone */ } } tabs.clear(); },
   };
 };
+module.exports.READERS = READERS;

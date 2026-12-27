@@ -291,8 +291,9 @@ function createWindow() {
   // Check now), and how it ended.
   scraper = createScraper({ onVerify: (site, why, end) => {
     logLine(`human check: ${site} ${end ? `window closed, ${end}` : 'opened a window'} (${why})`);
-    if (!end && win && !win.isDestroyed()) win.webContents.send('kd:toast', `${site} wants to check you are human. Answer in the window that opened.`);
-  } });
+    const name = site.replace(/video$/, '').replace(/^./, (c) => c.toUpperCase());
+    if (!end && win && !win.isDestroyed()) win.webContents.send('kd:toast', `${name} wants you to confirm you're human. Answer in the window.`);
+  }, parent: () => win });
   // The helper hands over Claude's browser requests and image searches; the app answers them here.
   setInterval(async () => {
     const { status, data } = await api('GET', '/app/commands');

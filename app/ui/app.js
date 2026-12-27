@@ -456,8 +456,18 @@ async function searchImages(nextPage) {
   let added = 0; let searchedAs = '';
   for (const p of sources) img.state[p] = { is: 'searching' };
   loadProviders();
-  const showNotes = () => { const box = $('img-status'); box.replaceChildren(...Object.values(notes).flatMap((n, i) => (i ? [' · ', h('span', {}, n)] : [h('span', {}, n)]))); englishNote(box, searchedAs, () => searchImages(false)); };
-  await Promise.all(sources.map(async (p) => {
+  $('img-note').hidden = true; // the last search's note goes at once
+  // A site skipped because its human check was not answered gets "Try again", for that site only.
+  const retry = new Set();
+  const showNotes = () => {
+    // Right under the source chips, where it is seen: the bottom line is under all the results.
+    const box = $('img-note');
+    box.hidden = !Object.keys(notes).length && !searchedAs && !asTyped();
+    box.replaceChildren(...Object.entries(notes).flatMap(([p, n], i) => [...(i ? [' · '] : []), h('span', {}, n), ...(retry.has(p) ? [' ', h('button', { class: 'link', onclick: () => tryAgain(p) }, 'Try again')] : [])]));
+    englishNote(box, searchedAs, () => searchImages(false));
+  };
+  const tryAgain = async (p) => { delete notes[p]; retry.delete(p); img.state[p] = { is: 'searching' }; loadProviders(); showNotes(); await one(p); };
+  const one = async (p) => {
     const name = (img.names || {})[p] || p;
     try {
       const r = await api('POST', '/images/search', { query, providers: [p], page: img.page, perPage: 24, orientation: $('img-orient').value, asTyped: asTyped() });
@@ -466,7 +476,8 @@ async function searchImages(nextPage) {
       const known = new Set(img.items.map((i) => i.id));
       const fresh = r.items.filter((i) => !known.has(i.id));
       const error = (r.errors || {})[p];
-      if (error && /verification|human/i.test(error)) { img.state[p] = { is: 'check', why: checkText(name) }; notes[p] = checkText(name); }
+      if (error && /not confirmed/i.test(error)) { img.state[p] = { is: 'check', why: skipText(name) }; notes[p] = skipText(name); retry.add(p); }
+      else if (error && /verification|human/i.test(error)) { img.state[p] = { is: 'check', why: checkText(name) }; notes[p] = checkText(name); retry.add(p); }
       else if (error) { img.state[p] = { is: 'failed', why: `${name}: ${error}` }; notes[p] = `${name}: ${error}`; }
       else img.state[p] = { is: 'done', n: fresh.length };
       if (fresh.length) { const append = img.items.length > 0; img.items.push(...fresh); added += fresh.length; drawImages(append); }
@@ -477,10 +488,11 @@ async function searchImages(nextPage) {
     }
     loadProviders();
     showNotes();
-  }));
+  };
+  await Promise.all(sources.map(one));
   if (run !== img.run) return;
   if (!added && !Object.keys(notes).length && !searchedAs) $('img-status').textContent = 'No more results.';
-  if (!img.items.length) $('img-grid').replaceChildren(h('div', { class: 'state' }, Object.keys(notes).length ? 'Nothing came back. See the note below.' : 'Nothing found. Try other words or turn on more sources.'));
+  if (!img.items.length) $('img-grid').replaceChildren(h('div', { class: 'state' }, Object.keys(notes).length ? 'Nothing came back. See the note above.' : 'Nothing found. Try other words or turn on more sources.'));
 }
 $('img-go').addEventListener('click', () => searchImages(false));
 $('img-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchImages(false); });
@@ -623,6 +635,7 @@ $('vp-save').addEventListener('click', () => { if (panelFor) vid.own.set(panelFo
 $('vp-reset').addEventListener('click', () => { if (panelFor) vid.own.delete(panelFor.id); closeVidPanel(); drawVideos(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('vpanel').hidden) closeVidPanel(); });
 // A site that asked to prove you are human, and nobody answered: said plainly, with what to do.
+const skipText = (name) => `${name} skipped: not confirmed`;
 const checkText = (name) => `${name} asked you to confirm you're human. Search again to open its check, or use the other sources.`;
 async function searchVideos(nextPage) {
   const query = $('vid-q').value.trim();
@@ -638,10 +651,19 @@ async function searchVideos(nextPage) {
   let added = 0;
   for (const p of sources) vid.state[p] = { is: 'searching' };
   loadVideoProviders();
+  $('vid-note').hidden = true; // the last search's note goes at once
   // One piece of text per note, so each is shown in Arabic on its own.
   let searchedAs = '';
-  const showNotes = () => { const box = $('vid-status'); box.replaceChildren(...Object.values(notes).flatMap((n, i) => (i ? [' · ', h('span', {}, n)] : [h('span', {}, n)]))); englishNote(box, searchedAs, () => searchVideos(false)); };
-  await Promise.all(sources.map(async (p) => {
+  // A site skipped because its human check was not answered gets "Try again", for that site only.
+  const retry = new Set();
+  const showNotes = () => {
+    const box = $('vid-note');
+    box.hidden = !Object.keys(notes).length && !searchedAs && !asTyped();
+    box.replaceChildren(...Object.entries(notes).flatMap(([p, n], i) => [...(i ? [' · '] : []), h('span', {}, n), ...(retry.has(p) ? [' ', h('button', { class: 'link', onclick: () => tryAgain(p) }, 'Try again')] : [])]));
+    englishNote(box, searchedAs, () => searchVideos(false));
+  };
+  const tryAgain = async (p) => { delete notes[p]; retry.delete(p); vid.state[p] = { is: 'searching' }; loadVideoProviders(); showNotes(); await one(p); };
+  const one = async (p) => {
     const name = (vid.names || {})[p] || p;
     try {
       const r = await api('POST', '/videos/search', { query, providers: [p], page: vid.page, perPage: 24, orientation: $('vid-orient').value, minDuration, maxDuration, asTyped: asTyped() });
@@ -650,7 +672,8 @@ async function searchVideos(nextPage) {
       const known = new Set(vid.items.map((i) => i.id));
       const fresh = r.items.filter((i) => !known.has(i.id));
       const error = (r.errors || {})[p];
-      if (error && /verification|human/i.test(error)) { vid.state[p] = { is: 'check', why: checkText(name) }; notes[p] = checkText(name); }
+      if (error && /not confirmed/i.test(error)) { vid.state[p] = { is: 'check', why: skipText(name) }; notes[p] = skipText(name); retry.add(p); }
+      else if (error && /verification|human/i.test(error)) { vid.state[p] = { is: 'check', why: checkText(name) }; notes[p] = checkText(name); retry.add(p); }
       else if (error) { vid.state[p] = { is: 'failed', why: `${name}: ${error}` }; notes[p] = `${name}: ${error}`; }
       else vid.state[p] = { is: 'done', n: fresh.length };
       if (fresh.length) { const append = vid.items.length > 0; vid.items.push(...fresh); added += fresh.length; drawVideos(append); }
@@ -661,10 +684,11 @@ async function searchVideos(nextPage) {
     }
     loadVideoProviders();
     showNotes();
-  }));
+  };
+  await Promise.all(sources.map(one));
   if (run !== vid.run) return;
   if (!added && !Object.keys(notes).length && !searchedAs) $('vid-status').textContent = 'No more results.';
-  if (!vid.items.length) $('vid-grid').replaceChildren(h('div', { class: 'state' }, Object.keys(notes).length ? 'Nothing came back. See the note below.' : 'Nothing found. Try other words.'));
+  if (!vid.items.length) $('vid-grid').replaceChildren(h('div', { class: 'state' }, Object.keys(notes).length ? 'Nothing came back. See the note above.' : 'Nothing found. Try other words.'));
 }
 vid.run = 0;
 $('vid-go').addEventListener('click', () => searchVideos(false));

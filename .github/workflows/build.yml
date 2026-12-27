@@ -40,6 +40,10 @@ jobs:
         shell: cmd
         run: bin\node.exe tests\contracts-test.js
 
+      - name: Search site readers on saved pages (a site that changed its page shows here)
+        shell: cmd
+        run: bin\node.exe tests\readers-test.js
+
       - name: Pause, resume and kills at random moments (every file compared byte for byte)
         shell: cmd
         run: bin\node.exe tests\resume-fuzz-test.js

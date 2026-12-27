@@ -28,7 +28,8 @@
     // 3.17: the Footage page's download choices
     'search not available': 'البحث مش متاح',
     'Stock sites searched as typed.': 'مواقع الصور والفيديو المجانية اتدوّر فيها بالكلام زي ما اتكتب.', 'Search as typed': 'دوّر بالكلام زي ما اتكتب', 'Search them in English': 'دوّر فيهم بالإنجليزي',
-    'Nothing came back. See the note below.': 'مفيش حاجة رجعت. شوف الملاحظة تحت.',
+    'Nothing came back. See the note above.': 'مفيش حاجة رجعت. شوف الملاحظة فوق.',
+    'Try again': 'جرّب تاني',
     'Type': 'النوع', 'Quality': 'الجودة', 'Subtitles': 'الترجمة', 'Cut': 'القص', 'Video': 'فيديو', 'MP3 audio only': 'صوت MP3 بس', 'Video and MP3': 'فيديو و MP3',
     'No subtitles': 'من غير ترجمة', 'SRT file beside it': 'ملف SRT جنبه', 'Burned into the picture': 'محروقة على الصورة',
     'No translation': 'من غير ترجمة لغة تانية', 'Translate to Arabic': 'ترجمها للعربي', 'Translate to English': 'ترجمها للإنجليزي', 'Translate subtitles to': 'ترجم الترجمة لـ',
@@ -151,6 +152,8 @@
     [/^(.+) asked you to confirm you're human\. Search again to open its check, or use the other sources\.$/, (n) => `${n} طلب تأكيد إنك إنسان. دوّر تاني عشان يفتح شباك التأكيد، أو استخدم المصادر التانية.`],
     [/^(.+): \1 did not answer within (\d+) s$/, (n, s) => `${n}: ما ردّش خلال ${s} ث`],
     [/^Stock sites searched in English: “(.+)”$/, (q) => `مواقع الصور والفيديو المجانية اتدوّر فيها بالإنجليزي: “${q}”`],
+    [/^(.+) wants you to confirm you're human\. Answer in the window\.$/, (n) => `${n} عاوز يتأكد إنك إنسان. جاوب في الشباك.`],
+    [/^(.+) skipped: not confirmed$/, (n) => `${n} اتساب: ما اتأكدش إنك إنسان`],
     [/^For the (\d+) selected videos$/, (n) => `للـ ${n} فيديو المختارين`],
     [/^1 has its own settings \(⚙\)$/, () => 'واحد ليه إعدادات خاصة (⚙)'],
     [/^(\d+) have their own settings \(⚙\)$/, (n) => `${n} ليهم إعدادات خاصة (⚙)`],

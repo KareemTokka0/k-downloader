@@ -131,6 +131,8 @@ Claude Code can do the same with `search_images` and `download_images`: "find 10
 
 The **Footage** page searches free stock video the same way: **Pexels Videos** and **Pixabay Videos**, both free for commercial use, read through the app's hidden browser with no keys. Hover a clip to play its preview, filter by shape and length, pick 720p, 1080p, 4K or best available, and the clips land in `Downloads\K Downloader\Footage\<search>` with a `credits.txt`. Paid stock sites are left out on purpose.
 
+**Choices for many videos at once.** On the Footage page, the bar above the results decides for every selected video: video, MP3 only, or both; quality; subtitles (an SRT file beside it, or burned in, optionally translated to Arabic or English); and a cut (the first, last or middle N seconds, or trim the start and end). A video shorter than the cut comes whole. The ⚙ button on a selected card gives that video its own settings, with an exact from–to cut. Clips without speech come without subtitles.
+
 **References:** the grey **YouTube** and **Dailymotion** chips search those platforms too, for inspiration and internal reference only (other people's videos, never for publishing). Their clips download through the video engine at the quality you pick, into the same folder, marked "Reference only" in `credits.txt`. Vimeo was left out because its search page asks for a human check on every visit.
 
 Claude Code: `search_videos` and `download_videos` ("find 10 drone clips of olive groves and download the 5 best in 4K", "show me 10 YouTube references for olive oil ads").

@@ -201,7 +201,8 @@ module.exports = function createScraper({ onVerify } = {}) {
     let t = tabs.get(provider);
     if (t && t.win.isDestroyed()) { tabs.delete(provider); t = null; }
     if (t && t.query === query) { t.at = Date.now(); return t; }
-    if (t) { try { t.win.destroy(); } catch { /* gone */ } }
+    // 3.17: the next search on the same site loads into its open window: no new window, the site's session stays warm.
+    if (t) { Object.assign(t, { query, items: [], at: Date.now(), loaded: false, pageNo: 1, lastPage: false }); return t; }
     const win = new BrowserWindow({
       show: false, width: 1280, height: 900, title: `K Downloader: ${SITES[provider] ? provider : 'search'}`,
       webPreferences: { partition: PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
@@ -209,6 +210,7 @@ module.exports = function createScraper({ onVerify } = {}) {
     win.webContents.setUserAgent(UA);
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.setAudioMuted(true);
+    // Closed by the user: hidden, so the site's check can still be answered. The app's Quit destroys these windows first.
     win.on('close', (e) => { e.preventDefault(); win.hide(); });
     t = { win, query, items: [], at: Date.now(), loaded: false, pageNo: 1, lastPage: false };
     tabs.set(provider, t);

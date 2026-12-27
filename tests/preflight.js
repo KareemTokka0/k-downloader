@@ -23,7 +23,7 @@ const ok = (name, pass, detail = '') => { if (!pass) fails += 1; console.log(`${
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function syntax() {
-  const files = ['helper/server.js', 'helper/mcp.js', 'helper/images.js', 'helper/videos.js', 'helper/translate.js', 'helper/make-content.js', 'app/main.js', 'app/browser.js', 'app/scraper.js', 'app/updater.js', 'app/differential.js', 'app/dlwindow.js', 'app/dl-preload.js', 'app/ui/dl.js', 'app/clipwatch.js', 'app/manager.js', 'app/donebox.js', 'app/done-preload.js', 'app/noticebox.js', 'app/notice-preload.js', 'app/ui/notice.js', 'helper/rules.js', 'tests/gen.js', 'tests/contracts-test.js', 'tests/resume-fuzz-test.js', 'tests/repair-test.js', 'tests/have-test.js', 'app/dropbox.js', 'app/drop-preload.js', 'app/ui/done.js', 'app/ui/drop.js', 'app/ui/i18n.js', 'app/gaming.js', 'app/sounds.js', 'app/jobfind.js', 'app/traypanel.js', 'app/tray-preload.js', 'app/ui/tray.js', 'helper/segments.js', 'helper/ps.js', 'helper/logins.js', 'helper/archive.js', 'tests/helper316-test.js', 'tests/window-test.js', 'tests/window-electron.js', 'tests/gaming-test.js', 'helper/pattern.js', 'helper/grabber.js', 'helper/extract.js', 'tests/grab-test.js', 'tests/k-test.js', 'app/ui/downloads.js', 'tests/queue-test.js', 'app/clip-preload.js', 'app/ui/clip.js', 'tests/clip-test.js', 'tools/copy-out.js', 'app/own-processes.js', 'app/preload.js', 'app/ui/app.js', 'app/latest.js', 'app/extid.js', 'kareem-downloader.user.js', 'extension/background.js', 'extension/popup.js'];
+  const files = ['helper/server.js', 'helper/mcp.js', 'helper/images.js', 'helper/videos.js', 'helper/translate.js', 'helper/make-content.js', 'app/main.js', 'app/browser.js', 'app/scraper.js', 'app/updater.js', 'app/differential.js', 'app/dlwindow.js', 'app/dl-preload.js', 'app/ui/dl.js', 'app/clipwatch.js', 'app/manager.js', 'app/donebox.js', 'app/done-preload.js', 'app/noticebox.js', 'app/notice-preload.js', 'app/ui/notice.js', 'helper/rules.js', 'tests/gen.js', 'tests/contracts-test.js', 'tests/resume-fuzz-test.js', 'tests/repair-test.js', 'tests/have-test.js', 'tests/footage-test.js', 'tests/quit-test.js', 'tests/quit-electron.js', 'app/dropbox.js', 'app/drop-preload.js', 'app/ui/done.js', 'app/ui/drop.js', 'app/ui/i18n.js', 'app/gaming.js', 'app/sounds.js', 'app/jobfind.js', 'app/traypanel.js', 'app/tray-preload.js', 'app/ui/tray.js', 'helper/segments.js', 'helper/ps.js', 'helper/logins.js', 'helper/archive.js', 'tests/helper316-test.js', 'tests/window-test.js', 'tests/window-electron.js', 'tests/gaming-test.js', 'helper/pattern.js', 'helper/grabber.js', 'helper/extract.js', 'tests/grab-test.js', 'tests/k-test.js', 'app/ui/downloads.js', 'tests/queue-test.js', 'app/clip-preload.js', 'app/ui/clip.js', 'tests/clip-test.js', 'tools/copy-out.js', 'app/own-processes.js', 'app/preload.js', 'app/ui/app.js', 'app/latest.js', 'app/extid.js', 'kareem-downloader.user.js', 'extension/background.js', 'extension/popup.js'];
   for (const f of files) {
     const p = path.join(ROOT, f);
     if (!fs.existsSync(p)) { ok(`syntax ${f}`, false, 'missing'); continue; }
@@ -40,6 +40,10 @@ function syntax() {
   // 3.16.3: a search site is asked only when someone searches or presses Check now: its check can open a window that
   // asks to prove you are human. No timer may call checkSources.
   const helperCode = fs.readFileSync(path.join(ROOT, 'helper', 'server.js'), 'utf8');
+  // 3.17: Quit must close the hidden search windows, or the app stays half alive without its helper.
+  const mainCode = fs.readFileSync(path.join(ROOT, 'app', 'main.js'), 'utf8');
+  const quitPart = (mainCode.split("app.on('before-quit'")[1] || '').split('});')[0];
+  ok('Quit closes the search windows (they only hide when closed), and ends the app in any case', /scraper\.destroy\(\)/.test(quitPart) && /app\.exit\(0\)/.test(quitPart) && /if \(!win \|\| win\.isDestroyed\(\)\) createWindow\(\)/.test(mainCode), quitPart.slice(0, 120));
   // Only two places name it: where it is written, and the route behind Check now and check_sources.
   const calls = helperCode.split(/\r?\n/).filter((l) => /checkSources\(/.test(l));
   ok('no timer checks the search sites', calls.length === 2 && calls.some((l) => /^async function checkSources\(/.test(l)) && calls.some((l) => /pathname === '\/sources\/check'/.test(l)), calls.map((l) => l.trim().slice(0, 60)).join(' | '));
@@ -189,6 +193,12 @@ async function live() {
   const ov = siteHealth.sources && siteHealth.sources['images:openverse'];
   ok('a real search keeps the sites\' health up to date', Boolean(ov && ov.from === 'search' && ov.ok && Date.now() - ov.at < 120000), JSON.stringify(ov));
 
+  // 3.17: an Arabic search reaches the stock sites in English (Openverse found nothing in Arabic); the reference
+  // sites keep the words as typed, and "as typed" turns it off.
+  const ar = await api('POST', '/images/search', { query: 'فتاة بعيون زرقاء', providers: ['openverse'], perPage: 5 });
+  const typed = await api('POST', '/images/search', { query: 'فتاة بعيون زرقاء', providers: ['openverse'], perPage: 5, asTyped: true });
+  const ref = await api('POST', '/videos/search', { query: 'فتاة بعيون زرقاء', providers: ['dailymotion'], perPage: 2 });
+  ok('an Arabic search reaches the stock sites in English, the reference sites as typed', ar.status === 200 && /^[\x20-\x7e]+$/.test(ar.data.searchedAs || '') && ar.data.items.length > 0 && !typed.data.searchedAs && ref.status === 200 && !ref.data.searchedAs, `as "${ar.data.searchedAs}": ${ar.data.items && ar.data.items.length}; as typed: ${typed.data.items && typed.data.items.length}`);
   const vid = await api('POST', '/videos/search', { query: 'coffee', providers: ['youtube', 'dailymotion'], perPage: 4 });
   ok('video search (YouTube + Dailymotion)', vid.status === 200 && vid.data.items.length >= 4, `${vid.data.items && vid.data.items.length} items ${JSON.stringify(vid.data.errors)}`);
 

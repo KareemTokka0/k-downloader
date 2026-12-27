@@ -403,17 +403,27 @@ kd.onToast(toast);
 
 /* ---------- images ---------- */
 
-const img = { items: [], selected: new Set(), page: 1, providers: new Set(), ready: [] };
+const img = { items: [], selected: new Set(), page: 1, providers: new Set(), ready: [], state: {}, run: 0 };
+// 3.17: how each source's search went, on its chip.
+const stateOf = (page, id) => { const s = page.state[id]; if (!s) return ''; return s.is === 'searching' ? ' …' : s.is === 'done' ? ` · ${s.n}` : s.is === 'check' ? ' · ⚠' : ' · ✕'; };
+// An Arabic search went to the stock sites in English; one click searches the words as typed (kept for next time).
+const asTyped = () => localStorage.getItem('searchAsTyped') === '1';
+function englishNote(box, searchedAs, again) {
+  if (!searchedAs && !asTyped()) return;
+  box.prepend(h('span', { class: 'english' }, searchedAs ? h('span', {}, `Stock sites searched in English: “\u2068${searchedAs}\u2069”`) : h('span', {}, 'Stock sites searched as typed.'), ' ',
+    h('button', { class: 'link', onclick: () => { localStorage.setItem('searchAsTyped', searchedAs ? '1' : '0'); again(); } }, searchedAs ? 'Search as typed' : 'Search them in English'), ' · '));
+}
 const licClass = (it) => (it.commercial === 'yes' ? 'ok' : it.commercial === 'reference only' ? 'ref' : '');
 async function loadProviders() {
   try {
     const { providers } = await api('GET', '/images/providers');
     img.ready = providers;
+    img.names = Object.fromEntries(providers.map((p) => [p.id, p.name]));
     if (!img.providers.size) providers.filter((p) => p.ready && p.commercial !== 'reference only').forEach((p) => img.providers.add(p.id));
     $('img-providers').replaceChildren(...providers.map((p) => h('button', {
-      class: `chip${img.providers.has(p.id) ? ' on' : ''}${p.ready ? '' : ' off'}${p.commercial === 'reference only' ? ' ref' : ''}`, title: p.commercial === 'reference only' ? 'Reference only: no licence comes with these, never publish them' : `Commercial use: ${p.commercial}`,
+      class: `chip${img.providers.has(p.id) ? ' on' : ''}${p.ready ? '' : ' off'}${p.commercial === 'reference only' ? ' ref' : ''}${img.state[p.id] ? ` st-${img.state[p.id].is}` : ''}`, title: img.state[p.id] && img.state[p.id].why ? img.state[p.id].why : p.commercial === 'reference only' ? 'Reference only: no licence comes with these, never publish them' : `Commercial use: ${p.commercial}`,
       onclick: () => { if (!p.ready) return toast('This source needs the K Downloader app running.'); if (img.providers.has(p.id)) img.providers.delete(p.id); else img.providers.add(p.id); loadProviders(); },
-    }, p.name)));
+    }, p.name, h('span', { class: 'cstate' }, stateOf(img, p.id)))));
   } catch { /* offline */ }
 }
 function drawImages(append) {
@@ -439,15 +449,38 @@ async function searchImages(nextPage) {
   if (!nextPage) { img.items = []; img.selected = new Set(); img.page = 1; $('img-grid').replaceChildren(h('div', { class: 'state' }, h('div', { class: 'spin' }), 'Searching...')); }
   else img.page++;
   $('img-status').textContent = '';
-  try {
-    const r = await api('POST', '/images/search', { query, providers: [...img.providers], page: img.page, perPage: 24, orientation: $('img-orient').value });
-    const known = new Set(img.items.map((i) => i.id));
-    img.items.push(...r.items.filter((i) => !known.has(i.id)));
-    drawImages(nextPage);
-    const errs = Object.entries(r.errors || {}).map(([p, e]) => `${p}: ${e}`).join(' · ');
-    $('img-status').textContent = errs || (r.items.length ? '' : 'No more results.');
-    if (!img.items.length) $('img-grid').replaceChildren(h('div', { class: 'state' }, 'Nothing found. Try other words or turn on more sources.'));
-  } catch (err) { $('img-grid').replaceChildren(h('div', { class: 'state' }, errorText(err))); }
+  // One request per source: each one's pictures show as soon as it answers, a slow one holds up nobody.
+  const run = ++img.run;
+  const sources = [...img.providers];
+  const notes = {};
+  let added = 0; let searchedAs = '';
+  for (const p of sources) img.state[p] = { is: 'searching' };
+  loadProviders();
+  const showNotes = () => { const box = $('img-status'); box.replaceChildren(...Object.values(notes).flatMap((n, i) => (i ? [' · ', h('span', {}, n)] : [h('span', {}, n)]))); englishNote(box, searchedAs, () => searchImages(false)); };
+  await Promise.all(sources.map(async (p) => {
+    const name = (img.names || {})[p] || p;
+    try {
+      const r = await api('POST', '/images/search', { query, providers: [p], page: img.page, perPage: 24, orientation: $('img-orient').value, asTyped: asTyped() });
+      if (run !== img.run) return;
+      if (r.searchedAs) searchedAs = r.searchedAs;
+      const known = new Set(img.items.map((i) => i.id));
+      const fresh = r.items.filter((i) => !known.has(i.id));
+      const error = (r.errors || {})[p];
+      if (error && /verification|human/i.test(error)) { img.state[p] = { is: 'check', why: checkText(name) }; notes[p] = checkText(name); }
+      else if (error) { img.state[p] = { is: 'failed', why: `${name}: ${error}` }; notes[p] = `${name}: ${error}`; }
+      else img.state[p] = { is: 'done', n: fresh.length };
+      if (fresh.length) { const append = img.items.length > 0; img.items.push(...fresh); added += fresh.length; drawImages(append); }
+    } catch (err) {
+      if (run !== img.run) return;
+      img.state[p] = { is: 'failed', why: errorText(err) };
+      notes[p] = `${name}: ${errorText(err)}`;
+    }
+    loadProviders();
+    showNotes();
+  }));
+  if (run !== img.run) return;
+  if (!added && !Object.keys(notes).length && !searchedAs) $('img-status').textContent = 'No more results.';
+  if (!img.items.length) $('img-grid').replaceChildren(h('div', { class: 'state' }, Object.keys(notes).length ? 'Nothing came back. See the note below.' : 'Nothing found. Try other words or turn on more sources.'));
 }
 $('img-go').addEventListener('click', () => searchImages(false));
 $('img-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchImages(false); });
@@ -471,15 +504,19 @@ $('img-dl').addEventListener('click', async () => {
 const vid = { items: [], selected: new Set(), page: 1, providers: new Set() };
 const fmtDur = (s) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '');
 const topRes = (it) => { const h = Math.max(0, ...(it.files || []).map((f) => f.height || 0)); return h >= 2160 ? '4K' : h ? `${h}p` : ''; };
+// 3.17: each source answers on its own; its chip says how it went: searching, a count, failed, or asks for a human check.
+vid.state = {};
+const stateMark = (id) => { const s = vid.state[id]; if (!s) return ''; return s.is === 'searching' ? ' …' : s.is === 'done' ? ` · ${s.n}` : s.is === 'check' ? ' · ⚠' : ' · ✕'; };
 async function loadVideoProviders() {
   try {
     const { providers } = await api('GET', '/videos/providers');
+    vid.names = Object.fromEntries(providers.map((p) => [p.id, p.name]));
     if (!vid.providers.size) providers.filter((p) => p.ready && p.commercial !== 'reference only').forEach((p) => vid.providers.add(p.id));
     $('vid-providers').replaceChildren(...providers.map((p) => h('button', {
-      class: `chip${vid.providers.has(p.id) ? ' on' : ''}${p.ready ? '' : ' off'}${p.commercial === 'reference only' ? ' ref' : ''}`,
-      title: p.commercial === 'reference only' ? 'Reference only: other people\'s videos, for inspiration, never publish them' : p.ready ? 'Free to use, also commercially' : 'Needs the K Downloader app running',
+      class: `chip${vid.providers.has(p.id) ? ' on' : ''}${p.ready ? '' : ' off'}${p.commercial === 'reference only' ? ' ref' : ''}${vid.state[p.id] ? ` st-${vid.state[p.id].is}` : ''}`,
+      title: vid.state[p.id] && vid.state[p.id].why ? vid.state[p.id].why : p.commercial === 'reference only' ? 'Reference only: other people\'s videos, for inspiration, never publish them' : p.ready ? 'Free to use, also commercially' : 'Needs the K Downloader app running',
       onclick: () => { if (!p.ready) return toast('This source needs the K Downloader app running.'); if (vid.providers.has(p.id)) vid.providers.delete(p.id); else vid.providers.add(p.id); loadVideoProviders(); },
-    }, p.name)));
+    }, p.name, h('span', { class: 'cstate' }, stateMark(p.id)))));
   } catch { /* offline */ }
 }
 function drawVideos(append) {
@@ -501,6 +538,8 @@ function drawVideos(append) {
       onmouseleave: () => { if (!player) return; player.pause(); player.replaceWith(poster); player = null; } },
       poster,
       h('span', { class: 'tick' }),
+      h('button', { class: 'own-btn', type: 'button', title: 'Settings for this video', onclick: (e) => { e.stopPropagation(); openVidPanel(it); } }, '⚙'),
+      ...(vid.own.has(it.id) ? [h('span', { class: 'ownmark', title: 'This video has its own settings' }, 'Own settings')] : []),
       h('a', { class: 'open', href: it.pageUrl, title: 'Open source page', onclick: (e) => { e.stopPropagation(); e.preventDefault(); kd.openExternal(it.pageUrl); } }, '↗'),
       ...(it.duration ? [h('span', { class: 'badge l' }, fmtDur(it.duration))] : []),
       ...(topRes(it) ? [h('span', { class: 'badge' }, topRes(it))] : []),
@@ -513,24 +552,121 @@ function drawVideos(append) {
   $('vid-count').textContent = `${vid.items.length} clips`;
   updateVidDl();
 }
-function updateVidDl() { $('vid-dl').textContent = `Download selected (${vid.selected.size})`; $('vid-dl').disabled = !vid.selected.size; }
+function updateVidDl() { $('vid-dl').textContent = `Download selected (${vid.selected.size})`; $('vid-dl').disabled = !vid.selected.size; drawVidOpts(); }
+
+/* ---------- 3.17: what to make of the selected videos ---------- */
+// The bar above the grid holds one choice for every selected video; a card's own choice (its ⚙ button) wins for that
+// video. The bar's last choice is kept. Cuts are rules ("the first 10 s"), because the videos have different lengths:
+// the helper works out each one's part, and a video shorter than the cut comes whole.
+const plainChoice = () => ({ type: 'video', quality: '1080', subs: { mode: 'none', translateTo: '' }, cut: { rule: 'none', n: 10, a: 0, b: 0, from: 0, to: 10 } });
+const keepChoice = (c) => { const d = plainChoice(); const o = c && typeof c === 'object' ? c : {}; return { ...d, ...o, subs: { ...d.subs, ...(o.subs || {}) }, cut: { ...d.cut, ...(o.cut || {}) } }; };
+vid.choice = keepChoice((() => { try { return JSON.parse(localStorage.getItem('footageChoice') || 'null'); } catch { return null; } })());
+vid.own = new Map(); // clip id -> its own choice
+function choiceForm(c, { exact = false, onChange = () => {} } = {}) {
+  const box = h('div', { class: 'vform' });
+  const changed = () => { draw(); onChange(); };
+  const sel = (label, value, options, set) => h('label', { class: 'ctl' }, h('span', {}, label),
+    h('select', { onchange: (e) => { set(e.target.value); changed(); } }, ...options.map(([v, t]) => h('option', { value: v, selected: v === value }, t))));
+  const num = (value, set, title) => h('input', { type: 'number', class: 'num short', min: '0', step: '1', value: String(value), title,
+    oninput: (e) => { set(Math.max(0, Number(e.target.value) || 0)); onChange(); } });
+  const rules = [['none', 'Whole video'], ['first', 'The first part'], ['last', 'The last part'], ['middle', 'From the middle'], ['trim', 'Trim the start and end'], ...(exact ? [['exact', 'Exact from–to']] : [])];
+  function cutFields() {
+    const k = c.cut;
+    if (k.rule === 'first' || k.rule === 'last' || k.rule === 'middle') return h('span', { class: 'cutx' }, num(k.n, (v) => { k.n = v; }, 'Seconds'), h('span', {}, 'seconds'));
+    if (k.rule === 'trim') return h('span', { class: 'cutx' }, num(k.a, (v) => { k.a = v; }, 'Seconds'), h('span', {}, 's from the start,'), num(k.b, (v) => { k.b = v; }, 'Seconds'), h('span', {}, 's from the end'));
+    if (k.rule === 'exact') return h('span', { class: 'cutx' }, h('span', {}, 'From'), num(k.from, (v) => { k.from = v; }, 'Seconds'), h('span', {}, 'to'), num(k.to, (v) => { k.to = v; }, 'Seconds'), h('span', {}, 'seconds'));
+    return null;
+  }
+  function draw() {
+    if (!exact && c.cut.rule === 'exact') c.cut.rule = 'none';
+    box.replaceChildren(
+      sel('Type', c.type, [['video', 'Video'], ['audio', 'MP3 audio only'], ['both', 'Video and MP3']], (v) => { c.type = v; }),
+      sel('Quality', c.quality, [['720', '720p'], ['1080', '1080p'], ['2160', '4K'], ['best', 'Best available']], (v) => { c.quality = v; }),
+      sel('Subtitles', c.subs.mode, [['none', 'No subtitles'], ['srt', 'SRT file beside it'], ['burn', 'Burned into the picture']], (v) => { c.subs.mode = v; }),
+      c.subs.mode !== 'none' ? h('select', { 'aria-label': 'Translate subtitles to', onchange: (e) => { c.subs.translateTo = e.target.value; changed(); } },
+        ...[['', 'No translation'], ['ar', 'Translate to Arabic'], ['en', 'Translate to English']].map(([v, t]) => h('option', { value: v, selected: v === c.subs.translateTo }, t))) : null,
+      h('span', { class: 'cutx' }, sel('Cut', c.cut.rule, rules, (v) => { c.cut.rule = v; }), cutFields()),
+    );
+  }
+  draw();
+  return box;
+}
+function drawVidOpts() {
+  const box = $('vid-opts');
+  box.hidden = !vid.items.length;
+  if (box.hidden) return;
+  const n = vid.selected.size;
+  const own = [...vid.selected].filter((id) => vid.own.has(id)).length;
+  const save = () => { localStorage.setItem('footageChoice', JSON.stringify(vid.choice)); };
+  if (!box.firstChild || box.dataset.built !== '1') {
+    box.replaceChildren(h('div', { class: 'vhead' }, h('b', { id: 'vo-head' }), h('span', { id: 'vo-own', class: 'sub' })), choiceForm(vid.choice, { onChange: save }),
+      h('div', { class: 'vnote' }, 'Subtitles are made on this PC from the speech; a clip without speech is downloaded without them. A video shorter than the cut comes whole.'));
+    box.dataset.built = '1';
+  }
+  $('vo-head').textContent = !n ? 'Select videos, then choose what to download' : n === 1 ? 'For the selected video' : `For the ${n} selected videos`;
+  $('vo-own').textContent = own ? (own === 1 ? '1 has its own settings (⚙)' : `${own} have their own settings (⚙)`) : '';
+}
+let panelFor = null;
+let panelChoice = null;
+function openVidPanel(it) {
+  panelFor = it;
+  panelChoice = keepChoice(JSON.parse(JSON.stringify(vid.own.get(it.id) || vid.choice)));
+  if (panelChoice.cut.rule !== 'exact') Object.assign(panelChoice.cut, { from: 0, to: Math.min(10, Math.floor(it.duration || 10)) });
+  $('vp-title').textContent = it.title || it.id;
+  $('vp-form').replaceChildren(choiceForm(panelChoice, { exact: true }));
+  $('vp-reset').hidden = !vid.own.has(it.id);
+  $('vpanel').hidden = false;
+}
+const closeVidPanel = () => { $('vpanel').hidden = true; panelFor = null; };
+$('vp-cancel').addEventListener('click', closeVidPanel);
+$('vp-save').addEventListener('click', () => { if (panelFor) vid.own.set(panelFor.id, panelChoice); closeVidPanel(); drawVideos(false); });
+$('vp-reset').addEventListener('click', () => { if (panelFor) vid.own.delete(panelFor.id); closeVidPanel(); drawVideos(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('vpanel').hidden) closeVidPanel(); });
+// A site that asked to prove you are human, and nobody answered: said plainly, with what to do.
+const checkText = (name) => `${name} asked you to confirm you're human. Search again to open its check, or use the other sources.`;
 async function searchVideos(nextPage) {
   const query = $('vid-q').value.trim();
   if (!query) return;
-  if (!nextPage) { vid.items = []; vid.selected = new Set(); vid.page = 1; $('vid-grid').replaceChildren(h('div', { class: 'state' }, h('div', { class: 'spin' }), 'Searching...')); }
+  if (!nextPage) { vid.items = []; vid.selected = new Set(); vid.own = new Map(); vid.page = 1; $('vid-grid').replaceChildren(h('div', { class: 'state' }, h('div', { class: 'spin' }), 'Searching...')); }
   else vid.page++;
   $('vid-status').textContent = '';
   const [minDuration, maxDuration] = ($('vid-len').value || '0-0').split('-').map(Number);
-  try {
-    const r = await api('POST', '/videos/search', { query, providers: [...vid.providers], page: vid.page, perPage: 24, orientation: $('vid-orient').value, minDuration, maxDuration });
-    const known = new Set(vid.items.map((i) => i.id));
-    vid.items.push(...r.items.filter((i) => !known.has(i.id)));
-    drawVideos(nextPage);
-    const errs = Object.entries(r.errors || {}).map(([p, e]) => `${p}: ${e}`).join(' · ');
-    $('vid-status').textContent = errs || (r.items.length ? '' : 'No more results.');
-    if (!vid.items.length) $('vid-grid').replaceChildren(h('div', { class: 'state' }, 'Nothing found. Try other words.'));
-  } catch (err) { $('vid-grid').replaceChildren(h('div', { class: 'state' }, errorText(err))); }
+  // One request per source: each one's clips show as soon as it answers, a slow one holds up nobody.
+  const run = ++vid.run;
+  const sources = [...vid.providers];
+  const notes = {};
+  let added = 0;
+  for (const p of sources) vid.state[p] = { is: 'searching' };
+  loadVideoProviders();
+  // One piece of text per note, so each is shown in Arabic on its own.
+  let searchedAs = '';
+  const showNotes = () => { const box = $('vid-status'); box.replaceChildren(...Object.values(notes).flatMap((n, i) => (i ? [' · ', h('span', {}, n)] : [h('span', {}, n)]))); englishNote(box, searchedAs, () => searchVideos(false)); };
+  await Promise.all(sources.map(async (p) => {
+    const name = (vid.names || {})[p] || p;
+    try {
+      const r = await api('POST', '/videos/search', { query, providers: [p], page: vid.page, perPage: 24, orientation: $('vid-orient').value, minDuration, maxDuration, asTyped: asTyped() });
+      if (run !== vid.run) return;
+      if (r.searchedAs) searchedAs = r.searchedAs;
+      const known = new Set(vid.items.map((i) => i.id));
+      const fresh = r.items.filter((i) => !known.has(i.id));
+      const error = (r.errors || {})[p];
+      if (error && /verification|human/i.test(error)) { vid.state[p] = { is: 'check', why: checkText(name) }; notes[p] = checkText(name); }
+      else if (error) { vid.state[p] = { is: 'failed', why: `${name}: ${error}` }; notes[p] = `${name}: ${error}`; }
+      else vid.state[p] = { is: 'done', n: fresh.length };
+      if (fresh.length) { const append = vid.items.length > 0; vid.items.push(...fresh); added += fresh.length; drawVideos(append); }
+    } catch (err) {
+      if (run !== vid.run) return;
+      vid.state[p] = { is: 'failed', why: errorText(err) };
+      notes[p] = `${name}: ${errorText(err)}`;
+    }
+    loadVideoProviders();
+    showNotes();
+  }));
+  if (run !== vid.run) return;
+  if (!added && !Object.keys(notes).length && !searchedAs) $('vid-status').textContent = 'No more results.';
+  if (!vid.items.length) $('vid-grid').replaceChildren(h('div', { class: 'state' }, Object.keys(notes).length ? 'Nothing came back. See the note below.' : 'Nothing found. Try other words.'));
 }
+vid.run = 0;
 $('vid-go').addEventListener('click', () => searchVideos(false));
 $('vid-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchVideos(false); });
 $('vid-next').addEventListener('click', () => searchVideos(true));
@@ -540,9 +676,12 @@ $('vid-dl').addEventListener('click', async () => {
   const items = vid.items.filter((i) => vid.selected.has(i.id));
   $('vid-dl').disabled = true;
   try {
-    const r = await api('POST', '/videos/download', { items, quality: $('vid-quality').value, query: $('vid-q').value.trim() });
-    $('vid-status').textContent = `${r.jobs.length} clips queued into ${r.folder}`;
+    // A card's own choice goes with that video; the bar's choice goes for all the others.
+    const sent = items.map((i) => (vid.own.has(i.id) ? { ...i, choice: vid.own.get(i.id) } : i));
+    const r = await api('POST', '/videos/download', { items: sent, quality: vid.choice.quality, choice: vid.choice, query: $('vid-q').value.trim() });
+    $('vid-status').textContent = r.whole ? `${r.jobs.length} clips queued into ${r.folder} · ${r.whole} shorter than the cut, downloaded whole` : `${r.jobs.length} clips queued into ${r.folder}`;
     vid.selected.clear();
+    vid.own.clear();
     drawVideos(false);
     pollJobs();
   } catch (err) { $('vid-status').textContent = errorText(err); $('vid-dl').disabled = false; }

@@ -321,7 +321,7 @@ function createWindow() {
 }
 
 function showWindow(page) {
-  if (!win) createWindow();
+  if (!win || win.isDestroyed()) createWindow();
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -578,6 +578,11 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on('before-quit', () => {
     quitting = true;
+    // The search windows only hide when closed (so a human check can be answered later): left alone they kept Quit from
+    // closing the app, which then stayed half alive without its helper (Karim, 3.16.3).
+    if (scraper) scraper.destroy();
+    // Whatever else may hold it (a window that refuses to close), Quit ends the app: never half alive without a helper.
+    setTimeout(() => { logLine('quit: still here after 3 s, ending'); app.exit(0); }, 3000);
     gaming.stop();
     trayPanel.stop();
     if (helper) helper.kill();

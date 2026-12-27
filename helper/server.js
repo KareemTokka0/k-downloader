@@ -596,7 +596,7 @@ function restoreQueue() {
   for (const s of saved.list) {
     // A plain file's option also holds what only the app adds (the smaller copy, the conversion); others are checked again.
     let option = null;
-    try { option = s.option.kind === 'file' ? { ...s.option, edit: EDIT_FORMATS.includes(s.option.edit) ? s.option.edit : undefined } : validOption(s.option); } catch { /* a damaged one is left out */ }
+    try { option = s.option.kind === 'file' ? { ...s.option, edit: EDIT_FORMATS.includes(s.option.edit) ? s.option.edit : undefined, finish: cleanFinish(s.option.finish) || undefined } : validOption(s.option); } catch { /* a damaged one is left out */ }
     if (!validUrl(s.url) || !option) { lost += 1; continue; }
     restored += 1;
     const job = createJob(s.url, s.title, option, { folder: s.folder, base: s.base, videoId: s.videoId, key: s.key, force: s.force, fallbackToFile: s.fallbackToFile, hold: true, id: s.id });
@@ -651,6 +651,15 @@ function killTree(proc) {
 }
 
 const needsFinishing = (option) => option.kind === 'video' && Boolean(option.edit || option.subs || option.preset);
+// 3.17: a stock clip's own choices, made after it is downloaded (a plain file has no engine to do them on the way).
+// requires: anything (from the Footage page, or queue.json). ensures: null or { range, subs, audio } of the right types.
+function cleanFinish(f) {
+  if (!f || typeof f !== 'object') return null;
+  const range = f.range ? validRange(f.range) : null;
+  const subs = f.subs && typeof f.subs === 'object' && ['srt', 'burn'].includes(f.subs.mode) ? { lang: 'auto', mode: f.subs.mode, source: 'whisper', model: 'turbo', ...(['ar', 'en'].includes(f.subs.translateTo) ? { translateTo: f.subs.translateTo } : {}) } : null;
+  const audio = ['only', 'also'].includes(f.audio) ? f.audio : '';
+  return range || subs || audio ? { ...(range ? { range } : {}), ...(subs ? { subs } : {}), ...(audio ? { audio } : {}) } : null;
+}
 
 function rangeTag(range) {
   if (!range) return '';
@@ -1171,12 +1180,20 @@ async function finishVideo(job, source) {
   else if (embed && !['.mp4', '.mkv'].includes(extension)) finalExtension = '.mkv';
   const finalPath = path.join(job.out, `${path.basename(source, extension)}${finalExtension}`);
 
-  if (option.subs) {
+  let subsFile = '';
+  // A clip without speech (most stock footage) gets no subtitles, and the batch goes on: one quiet note says so.
+  const noSpeech = option.subs && option.subs.source === 'whisper' && !info.audio;
+  if (noSpeech) job.extra = 'no speech: subtitles skipped';
+  if (option.subs && !noSpeech) {
     job.stage = 'subs';
     job.percent = 0;
-    const sub = option.subs.source === 'whisper'
-      ? await transcribeFile(job, source, option.subs.lang, option.subs.model)
-      : await fetchSubtitle(job, option.subs.lang, option.range, 'kdsub');
+    let sub = '';
+    try {
+      sub = option.subs.source === 'whisper'
+        ? await transcribeFile(job, source, option.subs.lang, option.subs.model)
+        : await fetchSubtitle(job, option.subs.lang, option.range, 'kdsub');
+    } catch (e) { if (e.code !== 'nosubs' || option.subs.source !== 'whisper') throw e; job.extra = 'no speech: subtitles skipped'; }
+    if (sub) {
     if (option.subs.translateTo) {
       // The original transcript is kept beside the video; the translated one goes into it.
       const keep = path.join(job.out, `${path.basename(source, path.extname(source))} ${option.subs.lang}.srt`);
@@ -1185,9 +1202,15 @@ async function finishVideo(job, source) {
       fs.renameSync(translated, path.join(job.tmp, 'kdsub.srt'));
       fs.rmSync(sub, { force: true });
     } else fs.renameSync(sub, path.join(job.tmp, 'kdsub.srt'));
+    subsFile = path.join(job.tmp, 'kdsub.srt');
+    }
   }
-  if (!encodeVideo && !encodeAudio && !embed && finalExtension === extension) {
-    moveFile(source, finalPath);
+  // "SRT beside the file": the subtitles are a file next to the video, which itself stays as it came.
+  if (subsFile && option.subs.mode === 'srt') fs.renameSync(subsFile, path.join(job.out, `${path.basename(finalPath, finalExtension)}${option.subs.translateTo ? ` ${option.subs.translateTo}` : ''}.srt`));
+  const burnNow = burn && Boolean(subsFile);
+  if ((!encodeVideo || (burn && !burnNow && !pro && !preset && !option.edit)) && !encodeAudio && !(embed && subsFile) && finalExtension === extension) {
+    // A file that is already where it belongs (a stock clip in its folder) stays: moving it onto itself deleted it.
+    if (path.resolve(source).toLowerCase() !== path.resolve(finalPath).toLowerCase()) moveFile(source, finalPath);
     return finalPath;
   }
 
@@ -1201,7 +1224,7 @@ async function finishVideo(job, source) {
   job.eta = 0;
   const encoder = encodeVideo && !pro ? await detectEncoder() : 'libx264';
   const frameRate = info.variable ? Math.round(info.average * 1000) / 1000 : 0;
-  const opts = { burn, encodeVideo, encodeAudio, embed, duration: info.duration, input, output, frameRate, pro, preset };
+  const opts = { burn: burnNow, encodeVideo, encodeAudio, embed: embed && Boolean(subsFile), duration: info.duration, input, output, frameRate, pro, preset };
   try {
     await encodeFinal(job, encoder, opts);
   } catch (e) {
@@ -1215,11 +1238,48 @@ async function finishVideo(job, source) {
 
 async function downloadMedia(job) {
   await runTool(job, YTDLP, buildArgs(job), { onLine: (l) => handleLine(job, l) });
-  if (!needsFinishing(job.option)) return;
-  if (!job.file) throw Object.assign(new Error('no output file'), { code: 'engine' });
-  const source = job.file;
-  job.file = '';
-  job.file = await finishVideo(job, source);
+  if (needsFinishing(job.option)) {
+    if (!job.file) throw Object.assign(new Error('no output file'), { code: 'engine' });
+    const source = job.file;
+    job.file = '';
+    job.file = await finishVideo(job, source);
+  }
+  if (job.option.alsoAudio && job.file) await audioBeside(job, job.file);
+}
+// 3.17 "Video and MP3": the sound of a finished video as an MP3 beside it. A video without sound gets a note instead.
+async function audioBeside(job, video) {
+  const info = await probe(video).catch(() => ({}));
+  if (!info.audio) { job.extra = `${job.extra ? `${job.extra} · ` : ''}no sound: no MP3`; return ''; }
+  job.stage = 'audio';
+  const mp3 = freeName(path.dirname(video), `${path.basename(video, path.extname(video))}.mp3`, false);
+  await runTool(job, FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file', '-i', video, '-vn', '-map', '0:a:0', '-c:a', 'libmp3lame', '-q:a', '2', mp3]);
+  return mp3;
+}
+// 3.17: a stock clip's choices, after it is downloaded: the cut first (exact, re-encoded), then subtitles, then the MP3.
+async function finishStock(job) {
+  const f = job.option.finish;
+  let file = job.file;
+  if (f.range) {
+    job.stage = 'cut';
+    const ext = path.extname(file);
+    const cut = path.join(job.tmp, `cut${ext}`);
+    await runTool(job, FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file', '-ss', String(f.range.start), '-to', String(f.range.end), '-i', file,
+      '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', cut]);
+    const named = freeName(path.dirname(file), `${path.basename(file, ext)}${rangeTag(f.range)}${ext}`, false);
+    fs.rmSync(file, { force: true });
+    moveFile(cut, named);
+    file = named;
+  }
+  if (f.subs) {
+    const option = job.option;
+    job.option = { ...option, subs: f.subs, edit: null };
+    try { file = await finishVideo(job, file); } finally { job.option = option; }
+  }
+  if (f.audio) {
+    const mp3 = await audioBeside(job, file);
+    if (f.audio === 'only' && mp3) { fs.rmSync(file, { force: true }); file = mp3; }
+  }
+  job.file = file;
 }
 
 async function downloadThumbnail(job) {
@@ -2030,7 +2090,7 @@ async function startJob(job) {
     if (job.option.kind === 'thumbnail') await downloadThumbnail(job);
     else if (job.option.kind === 'subtitle') await downloadSubtitle(job);
     else if (job.option.kind === 'frame') await downloadFrame(job);
-    else if (job.option.kind === 'file') { await downloadFile(job); if (job.option.edit || job.option.proxy) await finishClip(job); }
+    else if (job.option.kind === 'file') { await downloadFile(job); if (job.option.finish) await finishStock(job); if (job.option.edit || job.option.proxy) await finishClip(job); }
     else if (job.option.kind === 'transcribe') await downloadTranscript(job);
     else if (job.option.kind === 'gpu-whisper') await installGpuWhisper(job);
     else await downloadMedia(job);
@@ -2158,7 +2218,7 @@ function validOption(option) {
   if (option.kind === 'video' && Number.isInteger(height) && height > 0 && height <= MAX_HEIGHT) {
     let subs = null;
     if (option.subs) {
-      if (!validLang(option.subs.lang) || !['embed', 'burn'].includes(option.subs.mode)) return null;
+      if (!validLang(option.subs.lang) || !['embed', 'burn', 'srt'].includes(option.subs.mode)) return null;
       subs = { lang: option.subs.lang, mode: option.subs.mode };
       if (TRANSLATE_LANGS.includes(option.subs.translateTo) && option.subs.translateTo !== option.subs.lang) subs.translateTo = option.subs.translateTo;
       if (option.subs.source === 'whisper') {
@@ -2171,7 +2231,7 @@ function validOption(option) {
     if (option.edit && !edit) return null;
     const preset = PRESETS[option.preset] ? option.preset : null;
     if (option.preset && !preset) return null;
-    return { kind: 'video', height, edit, subs, range, ...(preset ? { preset } : {}) };
+    return { kind: 'video', height, edit, subs, range, ...(preset ? { preset } : {}), ...(option.alsoAudio === true ? { alsoAudio: true } : {}) };
   }
   return null;
 }
@@ -3068,14 +3128,16 @@ async function route(req, res) {
   }
   if (pathname === '/images/search') {
     try {
+      const asked = Array.isArray(body.providers) ? body.providers.filter((p) => typeof p === 'string') : null;
+      const words = await stockQuery(body.query, asked, (p) => Boolean(images.PROVIDERS[p]) && images.PROVIDERS[p].commercial !== 'reference only', body.asTyped);
       const result = await images.search({
-        query: body.query, providers: Array.isArray(body.providers) ? body.providers.filter((p) => typeof p === 'string') : null,
+        query: words.query, providers: asked,
         page: Math.min(Math.max(Number(body.page) || 1, 1), 50), perPage: Math.min(Math.max(Number(body.perPage) || 24, 1), 50),
         orientation: ['landscape', 'portrait', 'square'].includes(body.orientation) ? body.orientation : '',
         appOnline: appOnline(), scrape: (provider, query, need) => runInApp('images.scrape', { provider, query, need, why: searchBy(req) }, 200000),
       });
       noteSearch('images', result);
-      return send(res, 200, result);
+      return send(res, 200, { ...result, searchedAs: words.searchedAs });
     } catch (e) {
       return send(res, e.http || 502, { error: e.message, code: 'network' });
     }
@@ -3086,8 +3148,10 @@ async function route(req, res) {
   if (pathname === '/sources/check') return send(res, 200, await checkSources(body.all === true, searchBy(req)));
   if (pathname === '/videos/search') {
     try {
+      const asked = Array.isArray(body.providers) ? body.providers.filter((p) => typeof p === 'string') : null;
+      const words = await stockQuery(body.query, asked, (p) => Boolean(videos.PROVIDERS[p]) && !videos.REFERENCE(p), body.asTyped);
       const result = await videos.search({
-        query: body.query, providers: Array.isArray(body.providers) ? body.providers.filter((p) => typeof p === 'string') : null,
+        query: words.query, providers: asked,
         page: Math.min(Math.max(Number(body.page) || 1, 1), 50), perPage: Math.min(Math.max(Number(body.perPage) || 24, 1), 50),
         orientation: ['landscape', 'portrait', 'square'].includes(body.orientation) ? body.orientation : '',
         minDuration: Math.max(Number(body.minDuration) || 0, 0), maxDuration: Math.max(Number(body.maxDuration) || 0, 0),
@@ -3095,7 +3159,7 @@ async function route(req, res) {
         ytSearch: (query, need) => runInfo(`ytsearch${Math.min(Math.max(need, 1), 100)}:${query}`, ['--flat-playlist']),
       });
       noteSearch('videos', result);
-      return send(res, 200, result);
+      return send(res, 200, { ...result, searchedAs: words.searchedAs });
     } catch (e) {
       return send(res, e.http || 502, { error: e.message, code: 'network' });
     }
@@ -3107,29 +3171,39 @@ async function route(req, res) {
     const folder = safeFolder(body.folder) || defaultFolder(allReference ? 'references' : 'footage', body.query);
     const edit = EDIT_FORMATS.includes(body.edit) ? body.edit : null;
     const proxy = body.proxy === true;
+    // 3.17: the bar's choice for every video, a card's own choice for that one.
+    const barChoice = body.choice ? rules.cleanChoice({ ...body.choice, quality: body.choice.quality || quality }) : null;
+    let shortCount = 0;
     const created = [];
     const credits = [];
     const manifest = [];
     items.forEach((item, index) => {
       if (!item || typeof item !== 'object' || !videos.PROVIDERS[item.provider] || !Array.isArray(item.files)) return;
-      const clean = { ...item, title: videos.safe(item.title), author: videos.safe(item.author), license: videos.safe(item.license), pageUrl: validUrl(item.pageUrl) || '', licenseUrl: validUrl(item.licenseUrl) || '', files: item.files.filter((f) => f && validUrl(f.url) && /^https:/.test(f.url)).map((f) => ({ url: f.url, width: Number(f.width) || 0, height: Number(f.height) || 0, fps: Number(f.fps) || 0 })) };
+      const clean = { ...item, title: videos.safe(item.title), author: videos.safe(item.author), license: videos.safe(item.license), pageUrl: validUrl(item.pageUrl) || '', licenseUrl: validUrl(item.licenseUrl) || '', files: item.files.filter((f) => f && validUrl(f.url) && (/^https:/.test(f.url) || (process.env.KD_TEST_HTTP_CLIPS === '1' && /^http:\/\/127\.0\.0\.2[:/]/.test(f.url)))).map((f) => ({ url: f.url, width: Number(f.width) || 0, height: Number(f.height) || 0, fps: Number(f.fps) || 0 })) };
+      const choice = item.choice ? rules.cleanChoice(item.choice) : barChoice;
+      const q = choice ? choice.quality : quality;
+      const range = choice ? rules.cutRange(choice.cut, Number(clean.duration) || 0) : null;
+      if (choice && choice.cut.rule !== 'none' && !range) shortCount += 1; // downloaded whole
+      const subs = choice && choice.subs.mode !== 'none' ? { lang: 'auto', mode: choice.subs.mode, source: 'whisper', model: 'turbo', ...(choice.subs.translateTo ? { translateTo: choice.subs.translateTo } : {}) } : null;
+      const tag = choice ? `|${choice.type}|${range ? `${range.start}-${range.end}` : ''}|${subs ? `${subs.mode}${subs.translateTo || ''}` : ''}` : '';
       if (videos.REFERENCE(clean.provider)) {
         // A reference clip is someone else's video: the video engine fetches it from its page at the wanted height.
         if (!/^https:\/\/(www\.)?(youtube\.com|youtu\.be|dailymotion\.com)\//.test(clean.pageUrl)) return;
-        const height = quality === 'best' ? 2160 : Number(quality);
-        const option = { kind: 'video', height, ...(edit ? { edit } : {}) };
-        const job = createJob(clean.pageUrl, clean.title || clean.pageUrl, option, { folder, videoId: clean.id.split(':').pop(), key: `video|${height}${edit ? `|${edit}` : ''}` });
+        const height = q === 'best' ? 2160 : Number(q);
+        const option = choice && choice.type === 'audio' ? { kind: 'audio', format: 'mp3-192', range } : { kind: 'video', height, ...(edit ? { edit } : {}), ...(range ? { range } : {}), ...(subs ? { subs } : {}), ...(choice && choice.type === 'both' ? { alsoAudio: true } : {}) };
+        const job = createJob(clean.pageUrl, clean.title || clean.pageUrl, option, { folder, videoId: clean.id.split(':').pop(), key: `video|${height}${edit ? `|${edit}` : ''}${tag}` });
         credits.push(`${clean.title} | ${videos.creditsLine(clean)}`);
         manifest.push({ file: clean.title, title: clean.title, author: clean.author, license: clean.license, source: clean.pageUrl, seconds: clean.duration || '', width: '', height: '', kind: 'reference video' });
         created.push(publicJob(job, wantsPaths(req)));
         return;
       }
-      const file = videos.pickFile(clean, quality);
+      const file = videos.pickFile(clean, q);
       if (!file) return;
       const name = videos.fileName(clean, file, index);
       // Smaller renditions stand in when the chosen one is refused or missing.
       const smaller = clean.files.filter((f) => f.height < file.height).sort((a, b) => b.height - a.height)[0];
-      const job = createJob(file.url, name, { kind: 'file', name, referer: clean.pageUrl, fallbackUrl: smaller ? smaller.url : '', ...(edit ? { edit } : {}), ...(proxy ? { proxy } : {}) }, { folder, videoId: `clip:${clean.id}`, key: `clip|${file.height}${edit ? `|${edit}` : ''}` });
+      const finish = choice ? cleanFinish({ range, subs, audio: choice.type === 'audio' ? 'only' : choice.type === 'both' ? 'also' : '' }) : null;
+      const job = createJob(file.url, name, { kind: 'file', name, referer: clean.pageUrl, fallbackUrl: smaller ? smaller.url : '', ...(edit ? { edit } : {}), ...(proxy ? { proxy } : {}), ...(finish ? { finish } : {}) }, { folder, videoId: `clip:${clean.id}`, key: `clip|${file.height}${edit ? `|${edit}` : ''}${tag}` });
       credits.push(`${name} | ${videos.creditsLine(clean)}`);
       manifest.push({ file: name, title: clean.title, author: clean.author, license: clean.license, source: clean.pageUrl, seconds: clean.duration || '', width: file.width || '', height: file.height || '', kind: 'stock clip' });
       created.push(publicJob(job, wantsPaths(req)));
@@ -3140,7 +3214,7 @@ async function route(req, res) {
       fs.appendFileSync(path.join(dir, 'credits.txt'), `${credits.join(os.EOL)}${os.EOL}`);
       appendManifest(dir, manifest);
     }
-    return send(res, 200, { jobs: created, folder: path.join(baseDir(), folder), project: (currentProject() || {}).name || '' });
+    return send(res, 200, { jobs: created, folder: path.join(baseDir(), folder), project: (currentProject() || {}).name || '', whole: shortCount });
   }
   if (pathname === '/images/download') {
     const items = Array.isArray(body.items) ? body.items.slice(0, 200) : [];
@@ -3458,6 +3532,20 @@ server.on('error', (e) => {
 /* ---------- source health: what the search sites answered ---------- */
 // 3.16.3: no timer runs a search on its own any more. A site's check can open a window that asks the user to prove he is
 // human, so sites are only asked when someone searches (that search is the check) or presses Check now / check_sources.
+// 3.17: the stock sites find far less for an Arabic search (Openverse and Wikimedia nothing, Pixabay asks for a human
+// check) than for the same words in English. A search that goes only to stock sites is sent to them in English; the
+// reference sites (Google, Bing, YouTube...) keep the words as typed. asTyped: true turns it off.
+const englishOf = new Map();
+async function stockQuery(query, providers, stock, asTyped) {
+  const q = String(query || '').trim();
+  if (asTyped === true || !/[\u0600-\u06ff]/.test(q) || !Array.isArray(providers) || !providers.length || !providers.every(stock)) return { query: q, searchedAs: '' };
+  if (!englishOf.has(q)) {
+    const en = await Promise.race([translate.translateText(q, 'ar', 'en').catch(() => ''), new Promise((r) => setTimeout(() => r(''), 4000))]);
+    if (en && !/[\u0600-\u06ff]/.test(en)) { englishOf.set(q, en); if (englishOf.size > 200) englishOf.delete(englishOf.keys().next().value); }
+    else return { query: q, searchedAs: '' };
+  }
+  return { query: englishOf.get(q), searchedAs: englishOf.get(q) };
+}
 // Who asked, for the app's log line when a site opens such a window.
 const searchBy = (req) => (/^[a-z]{2,10}$/.test(String(req.headers['x-kd-from'] || '')) ? req.headers['x-kd-from'] : 'app');
 

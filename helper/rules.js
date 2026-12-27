@@ -107,6 +107,49 @@ function looksLikeHtml(head) {
   return PAGE_TAG.test(`${text} `);
 }
 
+/* ---------- download choices for many videos at once (3.17) ---------- */
+
+const secs = (v, max = 1e7) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.min(n, max) : 0; };
+const round = (n) => Math.round(n * 10) / 10;
+// requires: anything (the Footage bar's or one card's choice, sent by the page or read back from settings).
+// ensures:  { type, quality, subs: { mode, translateTo }, cut: { rule, n, a, b, from, to } }, every field of its own type
+//           and in its list; anything unknown is the plain default (the video, as it is).
+function cleanChoice(raw) {
+  const o = raw && typeof raw === 'object' ? raw : {};
+  const s = o.subs && typeof o.subs === 'object' ? o.subs : {};
+  const c = o.cut && typeof o.cut === 'object' ? o.cut : {};
+  const pick = (v, list) => (list.includes(v) ? v : list[0]);
+  return {
+    type: pick(o.type, ['video', 'audio', 'both']),
+    quality: pick(String(o.quality), ['1080', '720', '2160', 'best']),
+    subs: { mode: pick(s.mode, ['none', 'srt', 'burn']), translateTo: pick(s.translateTo, ['', 'ar', 'en']) },
+    cut: { rule: pick(c.rule, ['none', 'first', 'last', 'middle', 'trim', 'exact']), n: secs(c.n), a: secs(c.a), b: secs(c.b), from: secs(c.from), to: secs(c.to) },
+  };
+}
+
+// The part of one video a cut rule keeps. Videos of a batch have different lengths, so the bar's rules are relative.
+// requires: a cut from cleanChoice, the video's length in seconds (0 = not known).
+// ensures:  null = the whole video (no cut asked, or a video too short for it, or a rule that needs a length that is not
+//           known); else { start, end } with 0 <= start < end, end - start >= 0.5 s, and end <= duration when it is known.
+function cutRange(cut, duration) {
+  const d = duration > 0 ? duration : 0;
+  // Tenths of a second, never rounded up past the end of the video; a part that reaches the last tenth is the whole one.
+  const top = d ? Math.floor(d * 10) / 10 : Infinity;
+  const fits = (n) => n >= 0.5 && n < top;
+  const keep = (start, end) => {
+    const s = round(Math.max(0, start)); const e = Math.min(round(end), top);
+    return e - s >= 0.5 && !(s === 0 && e >= top) ? { start: s, end: e } : null;
+  };
+  switch (cut && cut.rule) {
+    case 'first': return fits(cut.n) ? keep(0, cut.n) : null;
+    case 'last': return d && fits(cut.n) ? keep(d - cut.n, d) : null;
+    case 'middle': return d && fits(cut.n) ? keep((d - cut.n) / 2, (d + cut.n) / 2) : null;
+    case 'trim': return d && (cut.a > 0 || cut.b > 0) && cut.a + cut.b < d - 0.5 ? keep(cut.a, d - cut.b) : null;
+    case 'exact': return cut.to > cut.from && (!d || cut.from < d) ? keep(cut.from, cut.to) : null;
+    default: return null;
+  }
+}
+
 /* ---------- is it here already? ---------- */
 
 // "Game (2).rar" and "game.rar" are one name: the copy number and the letter case are ours, not the site's.
@@ -210,4 +253,4 @@ function recoverQueue(text, before = '') {
 }
 const readQueueText = (text) => recoverQueue(text).list;
 
-module.exports = { cleanFileName, cleanFolderName, cleanFolderPath, decodeName, codeOfStatus, classifyError, afterAria2, shouldRetry, looksLikeHtml, withoutSecrets, readQueueText, recoverQueue, alreadyHave, plainFileName };
+module.exports = { cleanFileName, cleanFolderName, cleanFolderPath, decodeName, codeOfStatus, classifyError, afterAria2, shouldRetry, looksLikeHtml, withoutSecrets, readQueueText, recoverQueue, alreadyHave, plainFileName, cleanChoice, cutRange };

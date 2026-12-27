@@ -117,9 +117,9 @@
       <span id="vid-count" class="sub"></span>
       <button id="vid-all" class="link">Select all</button><button id="vid-none" class="link">Select none</button>
       <span class="grow"></span>
-      <select id="vid-quality"><option value="720">720p</option><option value="1080" selected>1080p</option><option value="2160">4K</option><option value="best">Best available</option></select>
       <button id="vid-dl" class="btn primary" disabled>Download selected</button>
     </div>
+    <div id="vid-opts" class="vopts" hidden></div>
     <div id="vid-grid" class="imggrid"></div>
     <div id="vid-more" class="row-actions" hidden><button id="vid-next" class="btn">Load more</button><span id="vid-status" class="sub"></span></div>
   </section>
@@ -294,6 +294,19 @@
       <span class="grow"></span>
       <button id="p-cancel" class="btn" type="button" data-t="close"></button>
       <button id="p-add" class="btn primary" type="button" data-t="add" disabled></button>
+    </div>
+  </div>
+</div>
+<div id="vpanel" class="modal" hidden>
+  <div class="box wide dlg">
+    <h3>Settings for this video</h3>
+    <div id="vp-title" class="muted small vp-title" dir="auto"></div>
+    <div id="vp-form"></div>
+    <div class="mrow end foot">
+      <button id="vp-reset" class="btn" type="button">Use the settings above the grid</button>
+      <span class="grow"></span>
+      <button id="vp-cancel" class="btn" type="button">Cancel</button>
+      <button id="vp-save" class="btn primary" type="button">Save</button>
     </div>
   </div>
 </div>

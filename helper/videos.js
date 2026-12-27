@@ -78,12 +78,15 @@ async function search({ query, providers: chosen, page = 1, perPage = 24, orient
   const q = safe(query);
   if (!q) throw Object.assign(new Error('empty query'), { http: 400 });
   const use = (Array.isArray(chosen) && chosen.length ? chosen : Object.keys(PROVIDERS).filter((p) => !REFERENCE(p))).filter((p) => PROVIDERS[p]);
+  // 3.17: a site without a window (Dailymotion's API, YouTube's search) gets a time limit; the browser sites keep the
+  // scraper's own, which leaves time to answer a human check.
+  const limit = (work, ms, name) => Promise.race([work, new Promise((_, no) => setTimeout(() => no(new Error(`${name} did not answer within ${ms / 1000} s`)), ms).unref())]);
   const results = await Promise.allSettled(use.map(async (p) => {
     const via = PROVIDERS[p].via;
-    if (via === 'api') return dailymotion({ query: q, page, perPage });
+    if (via === 'api') return limit(dailymotion({ query: q, page, perPage }), 25000, PROVIDERS[p].name);
     if (via === 'ytsearch') {
       if (!ytSearch) throw new Error('search not available');
-      return fromYouTube(await ytSearch(q, page * perPage)).slice((page - 1) * perPage, page * perPage);
+      return fromYouTube(await limit(ytSearch(q, page * perPage), 45000, PROVIDERS[p].name)).slice((page - 1) * perPage, page * perPage);
     }
     if (!appOnline || !scrape) throw new Error('needs the K Downloader app running');
     const r = await scrape(p, q, page * perPage);

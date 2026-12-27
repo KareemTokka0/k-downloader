@@ -145,6 +145,37 @@ holds('web pages: real files are never taken for one', (R) => (R.chance(0.5) ? {
   if (TEXTS.includes(start)) assert(!rules.looksLikeHtml(Buffer.from(start + (rest || ''))), 'taken for a page');
 });
 
+/* ---------- cuts for many videos at once (3.17) ---------- */
+const RULES = ['none', 'first', 'last', 'middle', 'trim', 'exact'];
+holds('cuts: always inside the video, at least half a second, the whole video when it is too short or nothing is asked', (R) => ({
+  cut: { rule: R.pick(RULES), n: R.pick([0, 0.2, 1, 5, 10, 30, R.int(0, 400)]), a: R.pick([0, 1, 5, R.int(0, 200)]), b: R.pick([0, 2, 5, R.int(0, 200)]), from: R.pick([0, 3, R.int(0, 300)]), to: R.pick([0, 3, 10, R.int(0, 300)]) },
+  duration: R.pick([0, 0.4, 1, 5, 10, 10.05, 30, R.real() * 600]),
+}), ({ cut, duration }) => {
+  if (!cut || typeof duration !== 'number') return;
+  const c = rules.cleanChoice({ cut }).cut; const d = duration; const r = rules.cutRange(c, d);
+  if (r) {
+    assert(r.start >= 0 && r.end > r.start && r.end - r.start >= 0.5, `a bad part ${show(r)}`);
+    if (d > 0) assert(r.end <= d + 1e-9 && !(r.start === 0 && r.end >= d), `outside or the whole of a ${d} s video: ${show(r)}`);
+  }
+  // A part under half a second is no part; one that reaches the last tenth of a second is the whole video.
+  const short = (n) => !(n >= 0.5) || (d > 0 && n >= Math.floor(d * 10) / 10);
+  if (c.rule === 'none') assert(r === null, 'no cut asked');
+  if (c.rule === 'first' && !short(c.n)) assert(r && r.start === 0 && Math.abs(r.end - Math.round(c.n * 10) / 10) < 1e-9, `first ${c.n}: ${show(r)}`);
+  if (['first', 'last', 'middle'].includes(c.rule) && short(c.n)) assert(r === null, `${c.rule} ${c.n} of ${d} s must be the whole video`);
+  if (['last', 'middle', 'trim'].includes(c.rule) && !(d > 0)) assert(r === null, 'a rule that needs the length, without it');
+  if (c.rule === 'last' && r) assert(Math.abs(r.end - Math.round(d * 10) / 10) < 0.11, `last: ${show(r)} of ${d}`);
+  if (c.rule === 'trim' && d > 0 && c.a + c.b >= d - 0.5) assert(r === null, `trims that meet: ${c.a}+${c.b} of ${d}`);
+  if (c.rule === 'exact' && !(c.to > c.from)) assert(r === null, 'from after to');
+}, [
+  { cut: { rule: 'first', n: 10 }, duration: 5 }, { cut: { rule: 'first', n: 10 }, duration: 10 }, { cut: { rule: 'first', n: 10 }, duration: 30 },
+  { cut: { rule: 'first', n: 0 }, duration: 30 }, { cut: { rule: 'last', n: 5 }, duration: 0 }, { cut: { rule: 'trim', a: 5, b: 5 }, duration: 10 },
+  { cut: { rule: 'trim', a: 4, b: 4 }, duration: 10 }, { cut: { rule: 'middle', n: 4 }, duration: 10 }, { cut: { rule: 'exact', from: 20, to: 40 }, duration: 30 },
+]);
+for (const [cut, d, want] of [[{ rule: 'first', n: 10 }, 30, '0-10'], [{ rule: 'first', n: 10 }, 10, 'whole'], [{ rule: 'last', n: 5 }, 30, '25-30'], [{ rule: 'middle', n: 4 }, 10, '3-7'], [{ rule: 'trim', a: 2, b: 3 }, 10, '2-7'], [{ rule: 'trim', a: 6, b: 6 }, 10, 'whole'], [{ rule: 'exact', from: 20, to: 40 }, 30, '20-30'], [{ rule: 'first', n: 0 }, 30, 'whole']]) {
+  const r = rules.cutRange(rules.cleanChoice({ cut }).cut, d); const got = r ? `${r.start}-${r.end}` : 'whole';
+  if (got !== want) say(false, `cut ${cut.rule} on ${d} s`, `${got}, not ${want}`);
+}
+
 /* ---------- is it here already? ---------- */
 const NAMES = ['game.rar', 'Game.rar', 'game (2).rar', 'game (12).RAR', 'game2.rar', 'other.zip', 'game', ''];
 const thing = (R) => ({ url: `u${R.int(1, 4)}`, name: R.pick(NAMES), size: R.pick([0, 100, 100, 200]) });

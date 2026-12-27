@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.17.0 (2026-12-27)
+- **Footage: what to make of the selected videos.** A bar above the results applies to every selected video: the video,
+  an MP3 only, or both; the quality; subtitles made on this PC from the speech, as an SRT file beside the video or burned
+  into the picture, translated to Arabic or English if wanted; and a cut that fits videos of any length: the first, the
+  last or the middle N seconds, or N seconds off the start and the end. A video shorter than the cut comes whole, and
+  the page says how many did. Each selected card has a ⚙ button for its own settings, with an exact from–to cut; such
+  cards are marked. The bar remembers its last choice.
+- Stock clips without speech (most of them) are downloaded without subtitles and say so, instead of failing.
+- **Images and Footage show each source's results as soon as it answers.** Before, the page waited for the slowest:
+  an Arabic search on Pixabay Images waited 158 s for a human check while Pexels had answered in 4.5 s.
+- **An Arabic search reaches the stock sites in English** (Openverse and Wikimedia found nothing in Arabic, Pixabay asked
+  for a human check), with a note and "Search as typed" to switch it off. Reference sites keep the words as typed.
+- A search site's window is used again for the next search instead of a new one.
+- **Footage results come as each source answers**, instead of waiting for the slowest. Each source's chip says how
+  its search went: searching, how many clips, failed, or asks you to confirm you're human; YouTube and Dailymotion
+  get a time limit. A site whose human check was not answered says so plainly; the other sources' clips still show.
+- Fixed: Quit did not close the app while a search site's "are you human" window existed; the app stayed half open,
+  without its helper, and clicking the tray icon failed.
+- Fixed: a file that needed no conversion could be deleted when it was "moved" onto itself.
+
 ## 3.16.3 (2026-12-26)
 - **No more "are you human" windows out of nowhere.** The search sites are no longer checked on a timer (3 minutes after
   every start of the helper, then daily), which opened such windows for Pixabay, Yandex and others while nobody was

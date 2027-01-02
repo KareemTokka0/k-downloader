@@ -33,6 +33,12 @@ const ERRORS = {
   unknown: 'Something unexpected went wrong.',
 };
 const $ = (id) => document.getElementById(id);
+// 3.17.3: append and replaceChildren write a null as the text "null" (the Footage bar showed it with "No
+// subtitles"); on this page they skip empty values, as h() already does.
+for (const k of ['append', 'prepend', 'replaceChildren']) {
+  const real = Element.prototype[k];
+  Element.prototype[k] = function (...kids) { return real.apply(this, kids.filter((x) => x !== null && x !== undefined && x !== false)); };
+}
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props || {})) {
@@ -602,14 +608,14 @@ function choiceForm(c, { exact = false, onChange = () => {} } = {}) {
   }
   function draw() {
     if (!exact && c.cut.rule === 'exact') c.cut.rule = 'none';
-    box.replaceChildren(
+    box.replaceChildren(...[
       sel('Type', c.type, [['video', 'Video'], ['audio', 'MP3 audio only'], ['both', 'Video and MP3']], (v) => { c.type = v; }),
       sel('Quality', c.quality, [['720', '720p'], ['1080', '1080p'], ['2160', '4K'], ['best', 'Best available']], (v) => { c.quality = v; }),
       sel('Subtitles', c.subs.mode, [['none', 'No subtitles'], ['srt', 'SRT file beside it'], ['burn', 'Burned into the picture']], (v) => { c.subs.mode = v; }),
       c.subs.mode !== 'none' ? h('select', { 'aria-label': 'Translate subtitles to', onchange: (e) => { c.subs.translateTo = e.target.value; changed(); } },
         ...[['', 'No translation'], ['ar', 'Translate to Arabic'], ['en', 'Translate to English']].map(([v, t]) => h('option', { value: v, selected: v === c.subs.translateTo }, t))) : null,
       h('span', { class: 'cutx' }, sel('Cut', c.cut.rule, rules, (v) => { c.cut.rule = v; }), cutFields()),
-    );
+    ].filter(Boolean));
   }
   draw();
   return box;

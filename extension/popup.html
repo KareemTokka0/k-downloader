@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <style>
-  body { width: 320px; margin: 0; padding: 14px; background: #17181b; color: #f2f3f5; font: 13px/1.5 "Segoe UI", Tahoma, Arial, sans-serif; }
+  /* 3.17.3: widths include padding and border, so the link box stays inside the popup; the popup keeps its size. */
+  * { box-sizing: border-box; }
+  body { width: 348px; margin: 0; padding: 14px; background: #17181b; color: #f2f3f5; font: 13px/1.5 "Segoe UI", Tahoma, Arial, sans-serif; }
   .brand { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
   .brand img { width: 28px; height: 28px; }
   .brand b { display: block; font-size: 14px; }

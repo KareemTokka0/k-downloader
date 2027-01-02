@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.17.3 (2027-01-02)
+- **Footage:** the word "null" no longer shows between Subtitles and Cut when Subtitles is "No subtitles", in the
+  bar above the results and in Settings for this video.
+- **Chrome extension 1.3.3:** the link box in the popup stays inside the popup (its right end was cut off); the popup
+  keeps its size.
+- Includes 3.17.2 (Settings App button, taskbar icon), which was not published on its own.
+
 ## 3.17.2 (2026-12-28)
 - **Settings, App button:** it no longer pushes the whole app up with black below it. The section buttons scroll
   the settings page only, and the window itself never scrolls.
